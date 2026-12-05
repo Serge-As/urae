@@ -95,7 +95,9 @@ export function projectSavingsDeposits({deposits=[],members=[],rubrics=[],rubric
 const node=(doc,tag,text,className)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=String(text);if(className)n.className=className;return n;};
 const STYLE_ID='eco-financial-summary-tables-style';
 export function installFinancialSummaryStyles(doc=globalThis.document){
-  if(!doc||doc.getElementById(STYLE_ID))return;
+  // Styles are shipped in external /styles.css under CSP style-src 'self'.
+  // Only fall back to an inline stylesheet when rendered standalone without CSS rules.
+  if(!doc||doc.getElementById(STYLE_ID)||doc.styleSheets?.length)return;
   const style=node(doc,'style');style.id=STYLE_ID;
   style.textContent=`
     .loan-four-criteria-table .member-tone-0{--eco-summary-tone:#f2f8f4}

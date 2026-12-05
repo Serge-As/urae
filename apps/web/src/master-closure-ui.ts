@@ -17,9 +17,8 @@ async function api<T=any>(path:string,init:RequestInit={}):Promise<T>{
 const post=(path:string,body:Json)=>api(path,{method:'POST',body:JSON.stringify(body)});
 const put=(path:string,body:Json)=>api(path,{method:'PUT',body:JSON.stringify(body)});
 
-function style(){if(byId('masterClosureStyle'))return;const s=document.createElement('style');s.id='masterClosureStyle';s.textContent=`
-#masterOperationsCenter{margin-top:18px}.m24-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.m24-tabs button{min-height:42px}.m24-tab{display:none}.m24-tab.active{display:block}.m24-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.m24-card{border:1px solid var(--line,#d8d8d8);border-radius:14px;padding:14px;background:var(--surface,#fff)}.m24-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.m24-row>*{flex:1 1 150px}.m24-card label{display:grid;gap:5px;margin:7px 0;font-size:.92rem}.m24-card input,.m24-card select,.m24-card textarea{width:100%;min-height:42px;box-sizing:border-box}.m24-card textarea{min-height:88px}.m24-table{width:100%;border-collapse:collapse}.m24-table th,.m24-table td{padding:8px;border-bottom:1px solid var(--line,#ddd);text-align:left;vertical-align:top}.m24-badge{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:3px 8px;font-size:.78rem}.m24-alert{padding:10px;border-left:4px solid currentColor;background:rgba(127,127,127,.08);margin:8px 0}.m24-scroll{overflow:auto;max-width:100%}.m24-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.m24-kpi{padding:10px;border:1px solid var(--line,#ddd);border-radius:12px}.m24-kpi strong{display:block;font-size:1.35rem}.m24-subtle{opacity:.72}.m24-danger{color:#9d1c1c}.m24-success{color:#176b3a}@media(max-width:640px){.m24-table{font-size:.88rem}.m24-card{padding:11px}}
-`;document.head.append(s)}
+// Master closure styles live in /styles.css to comply with CSP style-src 'self'.
+function style(){}
 
 function shell(){
   const host=byId('view-operations');if(!host||byId('masterOperationsCenter'))return;

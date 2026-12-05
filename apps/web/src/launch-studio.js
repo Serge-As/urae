@@ -1,6 +1,7 @@
 import {createRubricEditor,readRubricEditors} from './launch-rubrics.js';
 import {mountLaunchGuide} from './launch-guide-ui.js';
 import {LAUNCH_GUIDE_VERSION} from './launch-draft.js';
+import {mountGroupOnboardingIntake} from './group-onboarding-intake.js';
 const byId=id=>document.getElementById(id);
 const value=id=>String(byId(id)?.value??'').trim();
 const checked=id=>Boolean(byId(id)?.checked);
@@ -436,7 +437,8 @@ export function mountLaunchStudio({app,getGroups,getRubrics,getEditors,restoreEd
   byId('previewConfirmed')?.addEventListener('change',renderPreview);
   for(const p of panels)p.addEventListener('input',()=>{invalidate();if(step===10)renderPreview();});
   refreshGroups();syncOrigin();showStep(1);
+  const intake=mountGroupOnboardingIntake({host:byId('onboardingIntakePanel'),app,addRubric,invalidate,toast});
   guide=mountLaunchGuide({app,getStep:()=>step,setStep:showStep,getEditors,restoreEditors:rows=>{restoreEditors(rows);fingerprints.clear();lastStarterKit=null;window.__ecoLastProjectReady=false;invalidate();},resumeCreation,kitSnapshot:()=>lastStarterKit,persistKit:persistStarterKit,notify:toast});
-  return{readProfile,refreshGroups,showStep,renderPreview,persistStarterKit,refreshContext:(forceClear=false)=>{launchVoiceActive=false;try{launchVoiceRecognition?.stop?.();}catch{}guide.refresh(true,forceClear);},setLocale:()=>guide.refresh(),pendingCreation:guide.pendingCreation,rememberCreation:guide.rememberCreation,completeCreation:guide.completeCreation,markKitSaved:guide.markKitSaved,starterKitSnapshot:()=>lastStarterKit?structuredClone(lastStarterKit):null,afterSimulation:()=>{window.__ecoLastProjectReady=true;renderPreview();guide.refresh(false);},invalidateSimulation:()=>{window.__ecoLastProjectReady=false;if(byId('createGroupBtn'))byId('createGroupBtn').disabled=true;}};
+  return{readProfile,refreshGroups,showStep,renderPreview,persistStarterKit,intake,refreshContext:(forceClear=false)=>{launchVoiceActive=false;try{launchVoiceRecognition?.stop?.();}catch{}guide.refresh(true,forceClear);},setLocale:()=>guide.refresh(),pendingCreation:guide.pendingCreation,rememberCreation:guide.rememberCreation,completeCreation:guide.completeCreation,markKitSaved:guide.markKitSaved,starterKitSnapshot:()=>lastStarterKit?structuredClone(lastStarterKit):null,afterSimulation:()=>{window.__ecoLastProjectReady=true;renderPreview();guide.refresh(false);},invalidateSimulation:()=>{window.__ecoLastProjectReady=false;if(byId('createGroupBtn'))byId('createGroupBtn').disabled=true;}};
 }
 

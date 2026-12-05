@@ -1824,6 +1824,19 @@
         "docs/implementation/EIGHT_LOTS_2026-10-30.md"
       ],
       "next": "Preserve the verified v43 runtime and canonical owners. Do not repeat completed implementation/deployment. Physical microphone/device/group acceptance and external provider contracts remain distinct. Never clear pending local work."
+    },
+    {
+      "id": "eco-v46-ten-lots-20261203",
+      "scope": "Ten additive lots: Canopee tables, startup/offline recovery, ES5/HSTS/SW quota, multi-modal group intake, canonical onboarding commit, governance index, field protocol and SMS/relay helpers",
+      "status": "IN_PROGRESS",
+      "observedOn": "2026-12-03",
+      "statement": "Implemented additively on feat/eco-v46-ten-lots-20261203 from 0de8b553382c03bad43444c7213bb2ef0346e318 with zero changes to Fiscalibre or the 65 GitHub workflows. realMoneyEnabled=false; FIELD_ACCEPTED=NOT_ACCEPTED.",
+      "evidence": [
+        "docs/change-impact/CIR-2026-12-03-TEN-LOTS-V46.md",
+        "docs/testing/FIELD_ACCEPTANCE_PROTOCOL_T01_T12.md",
+        "docs/operations/WORKFLOWS_INDEX.md"
+      ],
+      "next": "Complete physical field acceptance protocol T01-T12 on real Android/iOS devices before promoting FIELD_ACCEPTED beyond NOT_ACCEPTED."
     }
   ]
 }

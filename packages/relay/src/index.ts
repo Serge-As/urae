@@ -117,3 +117,28 @@ export class RelayReplayGuard{
 export * from './broadcast.js';
 export * from './qr-v10.js';
 export * from './local-room.js';
+
+const GZIP_PREFIX = 'gzip:1:';
+
+/** Optional backward-compatible Relay payload compression (falls back cleanly when CompressionStream is absent). */
+export async function compressRelayPayload(plain: string): Promise<string> {
+  const raw = String(plain ?? '');
+  if (typeof CompressionStream === 'undefined' || raw.length < 128) return raw;
+  try {
+    const stream = new Blob([new TextEncoder().encode(raw)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    const encoded = GZIP_PREFIX + bytesToBase64(compressed);
+    return encoded.length < raw.length ? encoded : raw;
+  } catch {
+    return raw;
+  }
+}
+
+export async function decompressRelayPayload(payload: string): Promise<string> {
+  const input = String(payload ?? '');
+  if (!input.startsWith(GZIP_PREFIX)) return input;
+  if (typeof DecompressionStream === 'undefined') throw new Error('RELAY_GZIP_UNSUPPORTED');
+  const bytes = base64ToBytes(input.slice(GZIP_PREFIX.length));
+  const stream = new Blob([relayBuffer(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}

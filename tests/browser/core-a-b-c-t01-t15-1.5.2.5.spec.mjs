@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {settleWorkDialog} from './financial-work-mode-helper.mjs';
 
 const base='http://127.0.0.1:4173';
 const password='Synthetic-browser-core-abc-2026!';
@@ -84,6 +85,7 @@ test('T01–T15 lots A/B/C: navigateur, ✓/Entrée, remplacement exact, offline
 
   await test.step('T04 — ✓ appelle réellement le contrôleur et enregistre 1 000',async()=>{
     await cell(0).locator('.cell-validate').click();
+    await settleWorkDialog(page);
     await expect.poll(()=>uiAmount(cell(0))).toBe(1000);
     await expect.poll(async()=>(await ledgerState(page,ids,ids.rubricIds[0])).total).toBe(1000);
   });
@@ -100,9 +102,9 @@ test('T01–T15 lots A/B/C: navigateur, ✓/Entrée, remplacement exact, offline
   });
 
   await test.step('T07 — Entrée remplace exactement 1 000 par 500 dans la même cellule',async()=>{
-    page.once('dialog',dialog=>dialog.accept('Correction T07 1000 vers 500'));
     await cell(0).locator('.cell-target-input').fill('500');
     await cell(0).locator('.cell-target-input').press('Enter');
+    await settleWorkDialog(page,'Correction T07 1000 vers 500');
     await expect.poll(()=>uiAmount(cell(0))).toBe(500);
   });
 
@@ -126,6 +128,7 @@ test('T01–T15 lots A/B/C: navigateur, ✓/Entrée, remplacement exact, offline
   await test.step('T11 — hors ligne, ✓ persiste localement une nouvelle valeur',async()=>{
     await cell(1).locator('.cell-target-input').fill('3000');
     await cell(1).locator('.cell-validate').click();
+    await settleWorkDialog(page);
     await expect.poll(()=>uiAmount(cell(1))).toBe(3000);
     await expect(cell(1)).toContainText(/Enregistré sur cet appareil|synchro en attente/i);
   });
@@ -139,6 +142,7 @@ test('T01–T15 lots A/B/C: navigateur, ✓/Entrée, remplacement exact, offline
   await test.step('T13 — hors ligne, Entrée suit le même chemin durable',async()=>{
     await cell(2).locator('.cell-target-input').fill('4000');
     await cell(2).locator('.cell-target-input').press('Enter');
+    await settleWorkDialog(page);
     await expect.poll(()=>uiAmount(cell(2))).toBe(4000);
     await expect(cell(2)).toContainText(/Enregistré sur cet appareil|synchro en attente/i);
   });

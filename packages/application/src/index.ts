@@ -65,6 +65,7 @@ export class FoundationApplication {
 
 export interface ConnectedApplicationOptions { baseUrl?: string; actorId?: string; tenantId?: string; displayName?: string; locale?: string; }
 export interface SessionAccount {id:string;tenantId:string;username:string;displayName:string;locale:string}
+export interface SessionStatusResult {authenticated:boolean;account:SessionAccount|null;local?:boolean;registrationState?:string;offline?:boolean;revalidating?:Promise<{authenticated:boolean;account:SessionAccount|null}|null>}
 
 const clientLoanPolicySnapshot=(policy:any)=>({
   rateBasisPointsPerPeriod:Math.max(0,Number(policy?.rateBasisPointsPerPeriod??0)||0),
@@ -101,6 +102,8 @@ export interface FinancialLiveCellProjection {
   actorId:string;actorName:string;at:string;operationType?:string;
 }
 
+export type ApplicationRequestInit=RequestInit&{snapshotOnly?:boolean;timeoutMs?:number};
+
 export class ConnectedApplication {
   private readonly requestMeter=new RequestBudgetMonitor();
   private readonly secondaryReads=new Map<string,Promise<unknown>>();
@@ -122,6 +125,47 @@ export class ConnectedApplication {
   private readonly identityMigration = new IndexedDbIdentityMigrationJournal();
   private readonly sovereign = new IndexedDbSovereignStore();
   private usingOfflineSnapshot=false;
+  private pendingSnapshotWrites=new Set<Promise<void>>();
+  private trackSnapshotWrite(task:Promise<void>):void{
+    this.pendingSnapshotWrites.add(task);
+    void task.finally(()=>{this.pendingSnapshotWrites.delete(task);});
+  }
+  private async flushSnapshotWrites():Promise<void>{
+    if(this.pendingSnapshotWrites.size)await Promise.allSettled([...this.pendingSnapshotWrites]);
+  }
+  private recoveryTrace:Array<{at:string;kind:string;detail?:string}>=[];
+  private recordRecoveryTrace(kind:string,detail?:string):void{
+    this.recoveryTrace.push({at:new Date().toISOString(),kind,detail});
+    if(this.recoveryTrace.length>40)this.recoveryTrace.shift();
+  }
+  getRecoveryTrace():Array<{at:string;kind:string;detail?:string}>{return this.recoveryTrace.map(x=>({...x}));}
+  async restoreCachedSession():Promise<{authenticated:boolean;account:SessionAccount;local?:boolean;registrationState?:string;offline:true}|undefined>{
+    await this.windowSessionReady;
+    await this.flushSnapshotWrites();
+    // Never borrow session:last or another window's account.
+    let local:LocalAccountRecord|undefined;try{local=await this.localAuth.current();}catch{}
+    let result:{authenticated:boolean;account:SessionAccount;local?:boolean;registrationState?:string;offline:true}|undefined;
+    if(local)result={authenticated:true,account:this.adoptLocalAccount(local),local:true,registrationState:local.registrationState,offline:true};
+    else try{
+      const saved=await this.readSnapshots.get<any>(this.offlineReadKey('/api/v1/auth/session'));
+      const account=saved?.body?.account;
+      if(saved?.body?.authenticated&&account?.id&&account?.tenantId&&saved.actorId===account.id&&saved.tenantId===account.tenantId){
+        this.actorId=account.id;this.homeTenantId=account.tenantId;this.tenantId=account.tenantId;this.displayName=account.displayName;this.locale=account.locale;
+        result={...saved.body,authenticated:true,account,offline:true};
+      }
+    }catch{}
+    if(result){
+      this.usingOfflineSnapshot=true;
+      if(!this.activeGroupId){
+        try{
+          const fallback=localStorage.getItem('tontine.activeGroupId:'+this.actorId)??localStorage.getItem('tontine.activeGroupId')??undefined;
+          if(fallback)this.activeGroupId=fallback;
+        }catch{}
+      }
+      this.recordRecoveryTrace('RESTORE_SESSION',this.activeGroupId?'with-group':'no-group');
+    }
+    return result;
+  }
   private transportUnavailableUntil=0;
   private transportRecoveryWakeUsed=false;
   private serverBudgetBlockedUntil=0;
@@ -149,7 +193,7 @@ export class ConnectedApplication {
     this.financialClockLoading=(async()=>{
       try{
         const response=await this.request<{token:string;anchorAtMs:number;expiresAt:string;deviceId:string}>(
-          '/api/v1/groups/'+encodeURIComponent(groupId)+'/financial-clock-anchor?deviceId='+encodeURIComponent(deviceId));
+          '/api/v1/groups/'+encodeURIComponent(groupId)+'/financial-clock-anchor?deviceId='+encodeURIComponent(deviceId),{cache:'no-store'});
         if(this.activeGroupId!==groupId||!response?.token||response.deviceId!==deviceId)return;
         const perf=typeof performance!=='undefined'&&Number.isFinite(performance.now())?performance.now():0;
         if(perf>0)this.financialClockAnchor={groupId,deviceId,token:response.token,anchorAtMs:response.anchorAtMs,
@@ -178,7 +222,11 @@ export class ConnectedApplication {
       this.windowSessionId=scope.id;this.localAuth=new IndexedDbLocalAuthAdapter('current:'+scope.id);
       this.windowSessionReady=scope.ready.then(()=>{
         if(this.windowSessionId!==scope.id){this.windowSessionId=scope.id;this.localAuth=new IndexedDbLocalAuthAdapter('current:'+scope.id);}
-        try{const group=sessionStorage.getItem('tontine.activeGroupId:'+scope.id);if(group!==null)this.activeGroupId=group||undefined;}catch{}
+        try{
+          const group=sessionStorage.getItem('tontine.activeGroupId:'+scope.id);
+          if(group!==null&&group!=='')this.activeGroupId=group;
+          else if(!this.activeGroupId){const globalSaved=localStorage.getItem('tontine.activeGroupId');if(globalSaved)this.activeGroupId=globalSaved;}
+        }catch{}
       });
     }
     this.armServerBudgetWake();
@@ -296,6 +344,7 @@ export class ConnectedApplication {
     return true;
   }
   private async cached<T>(path:string):Promise<T|undefined>{
+    await this.flushSnapshotWrites();
     try{
       const exact=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(exact)return exact.body;
       if(path==='/api/v1/groups'){
@@ -308,6 +357,7 @@ export class ConnectedApplication {
   }
   private async saveCached<T>(path:string,body:T,source:'SERVER'|'LOCAL'|'RELAY'|'RESTORED'='LOCAL'):Promise<void>{
     if(!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    await this.flushSnapshotWrites();
     const tenantId=path==='/api/v1/groups'?(this.homeTenantId??this.tenantId):this.tenantId,id=this.offlineReadKey(path),previous=await this.readSnapshots.get<any>(id).catch(()=>undefined),raw=body as any,sourceVersion=raw?.sourceVersion??raw?.projectionVersion??raw?.version??raw?.watermark??previous?.sourceVersion;
     await this.readSnapshots.save({id,actorId:this.actorId,tenantId,path,body,source,lastSyncedAt:source==='SERVER'?new Date().toISOString():previous?.lastSyncedAt,sourceVersion});
   }
@@ -315,6 +365,10 @@ export class ConnectedApplication {
     const snapshot=await this.readSnapshots.get<any>(this.offlineReadKey(path)).catch(()=>undefined),pending=this.outbox.list().filter(x=>!['CONFIRMED','CANCELLED'].includes(x.status)&&String((x.payload as any)?.groupId??this.activeGroupId??'')===String(this.activeGroupId??'')).length,body=snapshot?.body as any,computedAt=body?.computedAt??body?.asOf??body?.generatedAt??snapshot?.updatedAt??null,sourceVersion=snapshot?.sourceVersion??body?.sourceVersion??body?.projectionVersion??body?.version??null;
     const age=computedAt?Date.now()-Date.parse(String(computedAt)):Infinity,availability=!snapshot?'UNAVAILABLE':pending>0?'LOCAL_PENDING':Number.isFinite(age)&&age>24*3600_000?'STALE':'AVAILABLE';
     return{computedAt,sourceVersion,lastSyncedAt:snapshot?.lastSyncedAt??null,pendingCount:pending,scope:{actorId:this.actorId,tenantId:this.tenantId,groupId:this.activeGroupId??null},availability,source:snapshot?.source??null};
+  }
+  async lastSnapshotSyncAt(path:string):Promise<string|null>{
+    try{const snapshot=await this.readSnapshots.get<any>(this.offlineReadKey(path));return snapshot?.lastSyncedAt??snapshot?.updatedAt??null;}
+    catch{return null;}
   }
   private async patchCachedArray<T>(path:string,updater:(items:T[])=>T[]):Promise<T[]>{
     const current=structuredClone(await this.cached<T[]>(path)??[]),next=updater(current);
@@ -388,11 +442,12 @@ export class ConnectedApplication {
     const updated={...current,...patch,version:Number(current.version??0)+1,updatedAt:new Date().toISOString(),localActionPending:true};
     await this.saveCached(path,rows.map(x=>x.id===noticeId?updated:x));return updated;
   }
-  private async request<T>(path:string,init:RequestInit={}):Promise<T>{
+  private async request<T>(path:string,init:ApplicationRequestInit={}):Promise<T>{
     const method=String(init.method??'GET').toUpperCase(),scope=this.requestMeasurementScope();
     this.requestMeter.syncScope(scope);const token=this.requestMeter.start(path,method);
     if(method!=='GET'){this.secondaryReadGeneration++;this.secondaryReads.clear();}
-    const eligible=this.coalesceSecondaryReads&&canCoalesceSecondaryRead(path,init),
+    // Never coalesce snapshot-only reads with live server reads on the same key.
+    const eligible=!init.snapshotOnly&&this.coalesceSecondaryReads&&canCoalesceSecondaryRead(path,init),
       key=JSON.stringify([scope,this.locale,this.secondaryReadGeneration,path]);
     const existing=eligible?this.secondaryReads.get(key):undefined;
     let work:Promise<T>|undefined;
@@ -405,55 +460,73 @@ export class ConnectedApplication {
     }catch(error){this.requestMeter.finish(token,false);throw error;}
     finally{if(work&&this.secondaryReads.get(key)===work)this.secondaryReads.delete(key);}
   }
-  private async requestOnce<T>(path:string,init:RequestInit={},measurement:RequestBudgetToken|null=null):Promise<T>{
-    const origin={id:this.offlineReadKey(path),actorId:this.actorId,tenantId:this.tenantId};
+  private async requestOnce<T>(path:string,init:ApplicationRequestInit={},measurement:RequestBudgetToken|null=null):Promise<T>{
     await this.windowSessionReady;
+    const {snapshotOnly,timeoutMs:customTimeoutMs,...fetchInit}=init;
+    const origin={id:this.offlineReadKey(path),actorId:this.actorId,tenantId:this.tenantId};
     const headers=new Headers(this.headers());
     if(path==='/api/v1/auth/session'&&this.windowSessionId){try{if(sessionStorage.getItem('eco.window.session.bound.v1')!==this.windowSessionId)headers.set('x-eco-window-adopt-legacy','1');}catch{}}
-    for(const [k,v] of new Headers(init.headers??{}))headers.set(k,v);
-    if(typeof FormData!=='undefined'&&init.body instanceof FormData)headers.delete('content-type');
-    const method=String(init.method??'GET').toUpperCase(),cacheable=method==='GET'&&this.offlineReadAllowed(path),serverRequired=init.cache==='no-store',securityCritical=path.startsWith('/api/v1/auth/');
+    for(const [k,v] of new Headers(fetchInit.headers??{}))headers.set(k,v);
+    if(typeof FormData!=='undefined'&&fetchInit.body instanceof FormData)headers.delete('content-type');
+    const method=String(fetchInit.method??'GET').toUpperCase(),cacheable=method==='GET'&&this.offlineReadAllowed(path),serverRequired=fetchInit.cache==='no-store',securityCritical=path.startsWith('/api/v1/auth/');
+    // Per-call snapshotOnly only isolates explicit cached reads; concurrent server
+    // reads and user clicks always proceed to HTTP without a global lock.
+    if(snapshotOnly||(typeof navigator!=='undefined'&&navigator.onLine===false)){
+      if(cacheable&&!serverRequired&&IndexedDbReadSnapshotAdapter.supported()){
+        await this.flushSnapshotWrites();
+        try{const snapshot=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(snapshot){this.requestMeter.local(measurement);this.announceOfflineSnapshot(path,snapshot.updatedAt);this.recordRecoveryTrace('SNAPSHOT_READ',path);return structuredClone(snapshot.body);}}catch{}
+      }
+      throw new Error('NETWORK_UNAVAILABLE');
+    }
     // A slow optional panel must not prevent the independent Live handshake
     // or clock anchor from recovering. Explicit server quota blocks still apply.
-    const recoveryControl=/\/(?:live\/ticket|financial-clock-anchor)$/.test(path);
+    const recoveryControl=/\/(?:live\/ticket|financial-clock-anchor)(?:\?|$)/.test(path);
     if(!securityCritical&&!recoveryControl&&this.transportUnavailableUntil>Date.now()){
       if(cacheable&&!serverRequired&&IndexedDbReadSnapshotAdapter.supported()){
+        await this.flushSnapshotWrites();
         try{const snapshot=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(snapshot){this.requestMeter.local(measurement);this.announceOfflineSnapshot(path,snapshot.updatedAt);return structuredClone(snapshot.body);}}catch{}
       }
       throw new Error('NETWORK_UNAVAILABLE');
     }
     if(this.serverBudgetBlocked()){
       if(cacheable&&!serverRequired&&IndexedDbReadSnapshotAdapter.supported()){
+        await this.flushSnapshotWrites();
         try{const snapshot=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(snapshot){this.requestMeter.local(measurement);this.announceOfflineSnapshot(path,snapshot.updatedAt);return structuredClone(snapshot.body);}}catch{}
       }
       throw new Error('NETWORK_UNAVAILABLE');
     }
-    let response:Response;
+    let response:Response,body:any;
     // navigator.onLine can be true on a hotspot with no Internet. Bound actual
     // server attempts; after one failure a short local circuit breaker makes
     // subsequent offline-capable actions immediate without periodic probing.
-    const formUpload=typeof FormData!=='undefined'&&init.body instanceof FormData,
+    const formUpload=typeof FormData!=='undefined'&&fetchInit.body instanceof FormData,
+      clockAnchor=/\/financial-clock-anchor(?:\?|$)/.test(path),
       eventCritical=/\/outbox\/apply$|\/financial-cells$|\/loans\/[^/]+\/(?:repay|disburse)$/.test(path),
       // The fast-network convergence target is not a transport deadline.
       // Aborting at 2.2 s stranded valid writes on slow mobile connections.
       // Local durability remains immediate; retries retain their idempotency key.
-      timeoutMs=formUpload?30000:eventCritical?15000:6500;
+      timeoutMs=formUpload?30000:eventCritical?15000:6500,
+      effectiveTimeoutMs=typeof customTimeoutMs==='number'&&customTimeoutMs>0?customTimeoutMs:timeoutMs;
     const abort=typeof AbortController==='function'?new AbortController():null;
+    const callerSignal=fetchInit.signal;
+    const onCallerAbort=()=>{abort?.abort();};
+    if(callerSignal&&abort){if(callerSignal.aborted)abort.abort();else callerSignal.addEventListener('abort',onCallerAbort,{once:true});}
     let requestTimer:ReturnType<typeof setTimeout>|undefined;
     try{
       this.requestMeter.network(measurement);
-      const send=fetch(`${this.baseUrl}${path}`,{...init,headers,...(abort?{signal:abort.signal}:{})});
-      response=await Promise.race([send,new Promise<Response>((_,reject)=>{
-        requestTimer=setTimeout(()=>{abort?.abort();reject(new Error('NETWORK_UNAVAILABLE'));},timeoutMs);
-      })]);
+      // Bound both headers and JSON body stream within the same deadline.
+      const send=(async()=>{const response=await fetch(`${this.baseUrl}${path}`,{...fetchInit,headers,...(abort?{signal:abort.signal}:{})});const body=await response.json().catch(error=>{if(response.ok)throw error;return{error:`HTTP_${response.status}`};});return{response,body};})();
+      ({response,body}=await Promise.race([send,new Promise<never>((_,reject)=>{
+        requestTimer=setTimeout(()=>{abort?.abort();reject(new Error('NETWORK_UNAVAILABLE'));},effectiveTimeoutMs);
+      })]));
     }catch(error){
-      this.markTransportUnavailable();
+      if(!recoveryControl&&!callerSignal?.aborted)this.markTransportUnavailable();
       if(cacheable&&!serverRequired&&IndexedDbReadSnapshotAdapter.supported()){
+        await this.flushSnapshotWrites();
         try{const snapshot=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(snapshot){this.requestMeter.local(measurement);this.announceOfflineSnapshot(path,snapshot.updatedAt);return structuredClone(snapshot.body);}}catch{}
       }
       throw new Error('NETWORK_UNAVAILABLE',{cause:error});
-    }finally{if(requestTimer)clearTimeout(requestTimer);}
-    const body=await response.json().catch(()=>({error:`HTTP_${response.status}`}));
+    }finally{if(requestTimer)clearTimeout(requestTimer);if(callerSignal)callerSignal.removeEventListener('abort',onCallerAbort);}
     this.requestMeter.json(measurement,body);
     if(!response.ok){
       const errorCode=String((body as any)?.error??'');
@@ -464,6 +537,7 @@ export class ConnectedApplication {
       if(quotaSignal)this.markServerBudgetBlocked(/daily|per.day/i.test(errorCode)?429:503);
       if(response.status===429&&!quotaSignal)throw new Error(errorCode==='HTTP_429'?'RATE_LIMITED':errorCode);
       if(transient&&cacheable&&!serverRequired&&IndexedDbReadSnapshotAdapter.supported()){
+        await this.flushSnapshotWrites();
         try{const snapshot=await this.readSnapshots.get<T>(this.offlineReadKey(path));if(snapshot){this.requestMeter.local(measurement);this.announceOfflineSnapshot(path,snapshot.updatedAt);return structuredClone(snapshot.body);}}catch{}
       }
       if(transient)throw new Error('NETWORK_UNAVAILABLE');
@@ -471,50 +545,134 @@ export class ConnectedApplication {
     }
     this.usingOfflineSnapshot=false;this.transportUnavailableUntil=0;this.transportRecoveryWakeUsed=false;
     if(this.transportWake)clearTimeout(this.transportWake);this.transportWake=undefined;
-    if(cacheable)await this.cacheReadSnapshot(path,body as T,origin);
+    this.recordRecoveryTrace('SERVER_READ',path);
+    if(cacheable)this.trackSnapshotWrite(this.cacheReadSnapshot(path,body as T,origin));
     return body as T;
   }
 
-  async bootstrap(input:{actorId?:string;tenantId?:string;displayName?:string;locale?:string}={}):Promise<{restoredOutbox:number;groups:Group[]}>{
-    const session=await this.authStatus();if(!session.authenticated || !session.account)throw Error('AUTHENTICATION_REQUIRED');
+  async bootstrap(input:{actorId?:string;tenantId?:string;displayName?:string;locale?:string;session?:{authenticated:boolean;account:SessionAccount|null};snapshotOnly?:boolean}={}):Promise<{restoredOutbox:number;groups:Group[]}>{
+    const session=input.session??await this.authStatus();if(!session.authenticated || !session.account)throw Error('AUTHENTICATION_REQUIRED');
     this.actorId=session.account.id;this.homeTenantId=session.account.tenantId;this.tenantId=session.account.tenantId;this.displayName=session.account.displayName;
     let preferred:string|undefined;try{preferred=localStorage.getItem('tontine.locale')??undefined;}catch{}this.locale=preferred??session.account.locale;
-    if(IndexedDbOutboxAdapter.supported())try{const persisted=await this.outboxStorage.load();this.outbox.restore(persisted.filter(x=>x.actorId===this.actorId));}catch{}
-    await this.recoverInterruptedVaultRestores();
+    if(!this.activeGroupId){
+      try{
+        const scoped=localStorage.getItem('tontine.activeGroupId:'+this.actorId)??localStorage.getItem('tontine.activeGroupId')??undefined;
+        if(scoped)this.activeGroupId=scoped;
+      }catch{}
+    }
     // An account can join/create any number of associations and groups.
     // Never auto-select another tenant member's group from the broad catalogue.
     // The API verifies ownership or active membership before returning rows.
-    const groups=await this.listGroups();
-    if(this.activeGroupId&&!groups.some(g=>g.id===this.activeGroupId))this.selectGroup(undefined);
+    let loadedGroups:Group[]=[];
+    let recoveredActiveGroup=false;
+    await Promise.all([
+      (async()=>{if(IndexedDbOutboxAdapter.supported())try{const persisted=await this.outboxStorage.load();this.outbox.restore(persisted.filter(x=>x.actorId===this.actorId));}catch{}})(),
+      this.recoverInterruptedVaultRestores(),
+      (async()=>{
+        try{
+          if(input.snapshotOnly){
+            loadedGroups=await this.listGroups({snapshotOnly:true});
+          }else{
+            const groups=await this.listGroups();
+            loadedGroups=groups;
+          }
+        }catch(error){
+          if(!((input.snapshotOnly||this.usingOfflineSnapshot||this.isOffline())&&error instanceof Error&&error.message==='NETWORK_UNAVAILABLE'))throw error;
+        }
+      })()
+    ]);
+    let groups=loadedGroups;
+    if(this.activeGroupId&&!groups.some(g=>g.id===this.activeGroupId)){
+      const cachedGroups=await this.cached<Group[]>('/api/v1/groups').catch(()=>undefined)??[];
+      const fromCache=cachedGroups.find(g=>g.id===this.activeGroupId&&g.status!=='archived');
+      if(fromCache){
+        this.groupTenants.set(fromCache.id,fromCache.tenantId);
+        groups=[...groups,fromCache];
+        recoveredActiveGroup=true;
+        this.recordRecoveryTrace('ACTIVE_GROUP_RECOVERED','cached-groups');
+      }else{
+        const hasPendingOutbox=this.outbox.list().some(x=>x.status!=='CANCELLED'&&String((x.payload as any)?.groupId??'')===this.activeGroupId);
+        const hasCachedMembers=Boolean(await this.cached<MembershipView[]>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`).catch(()=>undefined));
+        if((hasPendingOutbox||hasCachedMembers)&&(input.snapshotOnly||this.usingOfflineSnapshot||this.isOffline())){
+          const stub:Group={id:this.activeGroupId,tenantId:this.tenantId,name:'Groupe actif local',kind:'association',governanceModel:'founder_managed',status:'active',createdBy:this.actorId,createdAt:new Date().toISOString()};
+          this.groupTenants.set(stub.id,stub.tenantId);
+          groups=[...groups,stub];
+          recoveredActiveGroup=true;
+          this.recordRecoveryTrace('ACTIVE_GROUP_RECOVERED',hasPendingOutbox?'outbox-stub':'members-stub');
+        }else{
+          this.selectGroup(undefined);
+        }
+      }
+    }
+    if(recoveredActiveGroup)await this.saveCached('/api/v1/groups',groups,'LOCAL').catch(()=>{});
     if(!this.activeGroupId&&groups[0])this.selectGroup(groups[0].id);
     else this.selectGroup(this.activeGroupId);
-    if(!this.usingOfflineSnapshot){await this.request('/api/v1/bootstrap',{method:'POST',body:JSON.stringify({displayName:this.displayName,locale:this.locale})});await this.groupTrashItems().catch(()=>[]);if(this.activeGroupId)await this.warmFinancialClock();}
+    if(!input.snapshotOnly&&!this.usingOfflineSnapshot){
+      void this.groupTrashItems().catch(()=>[]);
+      await Promise.all([
+        this.request('/api/v1/bootstrap',{method:'POST',body:JSON.stringify({displayName:this.displayName,locale:this.locale})}),
+        this.activeGroupId?this.warmFinancialClock():Promise.resolve()
+      ]);
+    }
     return{restoredOutbox:this.outbox.list().length,groups};
   }
 
-  async authStatus():Promise<{authenticated:boolean;account:SessionAccount|null;local?:boolean;registrationState?:string;offline?:boolean}>{
+  async authStatus():Promise<SessionStatusResult>{
+    return this.resolveAuthStatus();
+  }
+  async resolveAuthStatus(options:{requireServer?:boolean}={}):Promise<SessionStatusResult>{
     await this.windowSessionReady;
     let local:LocalAccountRecord|undefined;try{local=await this.localAuth.current();}catch{}
+    if(options.requireServer){
+      const server=await this.request<{authenticated:boolean;account:SessionAccount|null}>('/api/v1/auth/session',{cache:'no-store'});
+      if(server.authenticated&&server.account){this.bindWindowSession();this.actorId=server.account.id;this.homeTenantId=server.account.tenantId;this.tenantId=server.account.tenantId;this.displayName=server.account.displayName;this.usingOfflineSnapshot=false;}
+      return server;
+    }
     if(local?.registrationState==='LOCAL_PENDING_REGISTRATION'){
       const account=this.adoptLocalAccount(local);return{authenticated:true,account,local:true,registrationState:local.registrationState,offline:true};
     }
     if(typeof navigator!=='undefined'&&navigator.onLine===false){
       if(local){const account=this.adoptLocalAccount(local);return{authenticated:true,account,local:true,registrationState:local.registrationState,offline:true};}
-      try{const cached=await this.readSnapshots.get<any>(this.offlineReadKey('/api/v1/auth/session'));if(cached?.body?.authenticated&&cached.body.account){this.announceOfflineSnapshot('/api/v1/auth/session',cached.updatedAt);return{...cached.body,offline:true};}}catch{}
+      const cached=await this.restoreCachedSession().catch(()=>undefined);
+      if(cached)return cached;
       return{authenticated:false,account:null,offline:true};
     }
+    let fallbackTimer:ReturnType<typeof setTimeout>|undefined;
     try{
-      const server=await this.request<{authenticated:boolean;account:SessionAccount|null}>('/api/v1/auth/session');
+      const serverPromise=this.request<{authenticated:boolean;account:SessionAccount|null}>('/api/v1/auth/session');
+      serverPromise.catch(()=>undefined);
+      const fallbackPromise=new Promise<{kind:'timeout';cached?:{authenticated:boolean;account:SessionAccount|null;offline:boolean}}>(resolve=>{
+        fallbackTimer=setTimeout(async()=>{
+          const cached=await this.restoreCachedSession().catch(()=>undefined);
+          if(cached)resolve({kind:'timeout',cached});
+          else resolve({kind:'timeout'});
+        },3000);
+      });
+      const first=await Promise.race([serverPromise.then(server=>({kind:'server' as const,server})),fallbackPromise]);
+      if(first.kind==='timeout'&&first.cached){
+        const revalidating=serverPromise.then(server=>{
+          if(server?.authenticated&&server?.account){
+            this.bindWindowSession();this.actorId=server.account.id;this.homeTenantId=server.account.tenantId;
+            this.tenantId=server.account.tenantId;this.displayName=server.account.displayName;this.usingOfflineSnapshot=false;
+            return server;
+          }
+          return null;
+        }).catch(()=>null);
+        return{...first.cached,revalidating};
+      }
+      const server=first.kind==='server'?first.server:await serverPromise;
       if(server.authenticated&&server.account){this.bindWindowSession();this.actorId=server.account.id;this.homeTenantId=server.account.tenantId;this.tenantId=server.account.tenantId;this.displayName=server.account.displayName;this.usingOfflineSnapshot=false;return server;}
       if(local){const account=this.adoptLocalAccount(local);return{authenticated:true,account,local:true,registrationState:local.registrationState};}
       return server;
     }catch(error){
       if(error instanceof Error&&error.message==='NETWORK_UNAVAILABLE'){
         if(local){const account=this.adoptLocalAccount(local);return{authenticated:true,account,local:true,registrationState:local.registrationState,offline:true};}
+        const cached=await this.restoreCachedSession().catch(()=>undefined);
+        if(cached)return cached;
         return{authenticated:false,account:null,offline:true};
       }
       throw error;
-    }
+    }finally{if(fallbackTimer!==undefined)clearTimeout(fallbackTimer);}
   }
   currentActor():string{return this.actorId;}
   async relayPairingMaterial(membershipId:string,rotate=false):Promise<EcoRelayPairingMaterial>{
@@ -907,11 +1065,11 @@ export class ConnectedApplication {
     return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/members/'+encodeURIComponent(membershipId)+'/financial-history?'+p.toString());
   }
   async memberStatement(membershipId:string):Promise<import('../../contracts/src/index.js').MemberStatement>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members/${encodeURIComponent(membershipId)}/statement`);}
-  async groupMe(options:{requireServer?:boolean}={}):Promise<any>{
+  async groupMe(options:{requireServer?:boolean;snapshotOnly?:boolean}={}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     const path=`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/me`,key='eco.groupMe.v1:'+this.actorId+':'+this.activeGroupId;
     try{
-      const result=await this.request<any>(path,options.requireServer?{cache:'no-store'}:{});
+      const result=await this.request<any>(path,options.requireServer?{cache:'no-store'}:options.snapshotOnly?{snapshotOnly:true}:{});
       if(result?.membership||result?.isManager){try{localStorage.setItem(key,JSON.stringify({...result,savedAt:new Date().toISOString()}));}catch{}}
       return result;
     }catch(error){
@@ -985,7 +1143,23 @@ export class ConnectedApplication {
 
   setLocale(locale:string):void{this.locale=locale==='en'?'en':'fr';try{localStorage.setItem('tontine.locale',this.locale);}catch{}}
   setConnectivity(_connectivity:'online'|'offline'|'degraded'):void{}
-  selectGroup(groupId?:string):void{const before=this.activeGroupId;this.activeGroupId=groupId;this.tenantId=(groupId?this.groupTenants.get(groupId):undefined)??this.homeTenantId??this.tenantId;if(before!==groupId){this.financialClockAnchor=undefined;this.liveTicketCache=undefined;if(groupId&&typeof window!=='undefined')void this.warmFinancialClock();}try{if(this.windowSessionId)sessionStorage.setItem('tontine.activeGroupId:'+this.windowSessionId,groupId??'');else if(groupId)localStorage.setItem('tontine.activeGroupId',groupId);else localStorage.removeItem('tontine.activeGroupId');}catch{}}
+  selectGroup(groupId?:string):void{
+    const before=this.activeGroupId;
+    this.activeGroupId=groupId;
+    this.tenantId=(groupId?this.groupTenants.get(groupId):undefined)??this.homeTenantId??this.tenantId;
+    if(before!==groupId){this.financialClockAnchor=undefined;this.liveTicketCache=undefined;if(groupId&&typeof window!=='undefined')void this.warmFinancialClock();}
+    try{
+      if(this.windowSessionId)sessionStorage.setItem('tontine.activeGroupId:'+this.windowSessionId,groupId??'');
+      if(this.actorId){
+        if(groupId)localStorage.setItem('tontine.activeGroupId:'+this.actorId,groupId);
+        else localStorage.removeItem('tontine.activeGroupId:'+this.actorId);
+      }
+      if(!this.windowSessionId){
+        if(groupId)localStorage.setItem('tontine.activeGroupId',groupId);
+        else localStorage.removeItem('tontine.activeGroupId');
+      }
+    }catch{}
+  }
   windowSessionScope():string|undefined{return this.windowSessionId;}
   activeGroup():string|undefined{return this.activeGroupId;}
 
@@ -996,7 +1170,11 @@ export class ConnectedApplication {
   }
   async interpretGroupLaunch(text:string):Promise<{draft:any;requiresHumanConfirmation:boolean;financialWrites:boolean}>{return this.request('/api/v1/assistant/group-launch/interpret',{method:'POST',body:JSON.stringify({text})});}
 
-  async listGroups():Promise<Group[]>{const all=await this.request<Group[]>('/api/v1/groups');this.groupTenants=new Map(all.map(g=>[g.id,g.tenantId]));return all.filter(g=>g.status!=='archived');}
+  async listGroups(options:{snapshotOnly?:boolean}={}):Promise<Group[]>{
+    const all=await this.request<Group[]>('/api/v1/groups',options.snapshotOnly?{snapshotOnly:true}:{});
+    this.groupTenants=new Map(all.map(g=>[g.id,g.tenantId]));
+    return all.filter(g=>g.status!=='archived');
+  }
   /** Personal views must use server-verified memberships, not the broader tenant group catalogue. */
   async listMyGroups(options:{requireServer?:boolean}={}):Promise<Group[]>{
     let rows:Group[];
@@ -1038,7 +1216,7 @@ export class ConnectedApplication {
     }catch{}
     return visible;
   }
-  async groupOperatingPolicy():Promise<GroupOperatingPolicy>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/operating-policy`);}
+  async groupOperatingPolicy(options:{snapshotOnly?:boolean}={}):Promise<GroupOperatingPolicy>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/operating-policy`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async updateGroupOperatingPolicy(policy:GroupOperatingPolicy):Promise<Group>{
     if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');
     if(!this.isOffline())try{return await this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/operating-policy`,{method:'PUT',body:JSON.stringify(policy)});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
@@ -1048,10 +1226,10 @@ export class ConnectedApplication {
     await this.saveCached('/api/v1/groups',groups.map(g=>g.id===groupId?group:g));await this.queueLocal('GROUP_POLICY_V1',{groupId,policy:nextPolicy});
     return group;
   }
-  async listRubrics():Promise<RubricDefinition[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/rubrics`);}
-  async ensureOfficialLoanRubric():Promise<RubricDefinition>{
+  async listRubrics(options:{snapshotOnly?:boolean}={}):Promise<RubricDefinition[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/rubrics`,options.snapshotOnly?{snapshotOnly:true}:{});}
+  async ensureOfficialLoanRubric(knownRows?:RubricDefinition[]):Promise<RubricDefinition>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
-    const rows=await this.listRubrics(),normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+    const rows=knownRows??await this.listRubrics(),normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
     const existing=rows.find(r=>String(r.facets?.custom?.systemKey??'')==='LOAN'||['pret','prets','loan','loans'].includes(normalize(r.name)));
     if(existing)return existing;
     const groupId=this.activeGroupId,id='rubric_core_loan_'+groupId,stamp=new Date().toISOString();
@@ -1065,9 +1243,9 @@ export class ConnectedApplication {
     }
     return this.request(`/api/v1/groups/${encodeURIComponent(groupId)}/rubrics`,{method:'POST',body:JSON.stringify({id,name:'Prêt',aliases:['Prêts','Loan'],purpose:'Prêts aux membres : capital, intérêts et remboursements.',facets,source:'GROUP_CUSTOM',operatingModel})});
   }
-  async ensureOfficialRepaymentRubric():Promise<RubricDefinition>{
+  async ensureOfficialRepaymentRubric(knownRows?:RubricDefinition[]):Promise<RubricDefinition>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
-    const groupId=this.activeGroupId,rows=await this.listRubrics(),normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+    const groupId=this.activeGroupId,rows=knownRows??await this.listRubrics(),normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
     const existing=rows.find(r=>String((r.facets as any)?.custom?.systemKey??'').toUpperCase()==='REPAYMENT'||['remboursement','remboursements','repayment','repayments'].includes(normalize(r.name))||(r.aliases??[]).some(a=>['remboursement','remboursements','repayment','repayments'].includes(normalize(String(a)))));
     if(existing&&existing.status!=='ARCHIVED')return existing;
     const path=`/api/v1/groups/${encodeURIComponent(groupId)}/rubrics`;
@@ -1131,10 +1309,10 @@ export class ConnectedApplication {
     const updated:any={...current,displayName:clean,updatedAt:new Date().toISOString(),localActionPending:true};await this.saveCached(path,rows.map(x=>x.id===membershipId?updated:x));
     await this.queueLocal('MEMBER_NAME_V1',{groupId:this.activeGroupId,membershipId,displayName:clean,reason:why});return updated;
   }
-  async listMembers():Promise<MembershipView[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`);}
-  async listMeetings(options:{requireServer?:boolean}={}):Promise<MeetingSession[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings`,options.requireServer?{cache:'no-store'}:{});}
+  async listMembers(options:{snapshotOnly?:boolean}={}):Promise<MembershipView[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`,options.snapshotOnly?{snapshotOnly:true}:{});}
+  async listMeetings(options:{requireServer?:boolean;snapshotOnly?:boolean}={}):Promise<MeetingSession[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings`,options.requireServer?{cache:'no-store'}:options.snapshotOnly?{snapshotOnly:true}:{});}
   async meetingHistory(meetingId:string):Promise<any[]>{if(!this.activeGroupId)return[];const r=await this.request<any>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/history`);return r.items??[];}
-  async meetingAttendance(meetingId:string):Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/attendance`);}
+  async meetingAttendance(meetingId:string,options:{snapshotOnly?:boolean}={}):Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/attendance`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async recordMeetingAttendance(meetingId:string,input:{membershipId:string;attendance:'PRESENT'|'ABSENT'|'EXCUSED'|'REPRESENTED'|'LATE';note?:string}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(!this.isOffline())try{return await this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/attendance`,{method:'POST',body:JSON.stringify(input)});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
@@ -1143,7 +1321,7 @@ export class ConnectedApplication {
     const previous=(await this.cached<any[]>(path)??[]).find(x=>x.id===id),record={id,tenantId:this.tenantId,groupId:this.activeGroupId,moduleId:'MEETING.ATTENDANCE',title:'Présence · '+meetingId,summary:input.note?.trim()||undefined,status:'ACTIVE',tags:['attendance','meeting:'+meetingId,'member:'+input.membershipId],data:{meetingId,membershipId:input.membershipId,attendance:input.attendance,note:input.note?.trim()||null,updatedBy:this.actorId},createdBy:previous?.createdBy??this.actorId,createdAt:previous?.createdAt??stamp,updatedAt:stamp,displayName};
     await this.patchCachedArray<any>(path,rows=>[...rows.filter(x=>x.id!==id),record]);await this.queueLocal('MEETING_ATTENDANCE_V1',{groupId:this.activeGroupId,meetingId,...input});return record;
   }
-  async meetingBeneficiaries(meetingId:string):Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/beneficiaries`);}
+  async meetingBeneficiaries(meetingId:string,options:{snapshotOnly?:boolean}={}):Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/beneficiaries`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async declareMeetingBeneficiary(meetingId:string,input:{membershipId:string;rubricId?:string;amount:number;currency?:string;note?:string}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(!this.isOffline())try{return await this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/meetings/${encodeURIComponent(meetingId)}/beneficiaries`,{method:'POST',body:JSON.stringify(input)});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
@@ -1206,7 +1384,7 @@ export class ConnectedApplication {
     await this.queueLocal('GROUP_PROJECT_UPSERT_V1',{projectId,input:structuredClone(input)},projectId);return{projectId,result:localResult};
   }
   async createGroupFromProject(projectId:string):Promise<Group>{
-    if(!this.isOffline())try{const group=await this.request<Group>(`/api/v1/group-projects/${encodeURIComponent(projectId)}/convert`,{method:'POST',headers:{'x-active-group-id':''},body:'{}'});this.selectGroup(group.id);return group;}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
+    if(!this.isOffline())try{const group=await this.request<Group>(`/api/v1/group-projects/${encodeURIComponent(projectId)}/convert`,{method:'POST',headers:{'x-active-group-id':''},body:'{}'});this.groupTenants.set(group.id,group.tenantId);await this.patchCachedArray<Group>('/api/v1/groups',rows=>[...rows.filter(g=>g.id!==group.id),group]).catch(()=>{});this.selectGroup(group.id);return group;}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const project=await this.cached<any>(`/api/v1/offline/projects/${projectId}`);if(!project)throw Error('PROJECT_NOT_FOUND');
     const origin=project.launchProfile?.origin??{mode:'NEW'},groupId=origin.mode==='TRANSFORM_REGISTERED'&&origin.sourceGroupId?String(origin.sourceGroupId):`group_from_${projectId}`,stamp=new Date().toISOString();
     const existingGroups=await this.cached<Group[]>('/api/v1/groups')??[],previous=existingGroups.find(g=>g.id===groupId);
@@ -1444,10 +1622,10 @@ export class ConnectedApplication {
     const query=new URLSearchParams(input),path='/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/financial-entry-position?'+query;
     const position=await this.request<any>(path);return{...position,projectionSource:this.usingOfflineSnapshot?'LOCAL_CACHE':'SERVER'};
   }
-  async financialCellSnapshot(cachedOnly=false):Promise<{generatedAt:string;watermark:string;cells:Array<{meetingId:string;membershipId:string;rubricId:string;amount:number;cellVersion:number;updatedAt:string;actorId?:string;nature?:string;reviewRequired?:boolean;reviewDecision?:string}>}>{
+  async financialCellSnapshot(cachedOnly=false,forceLive=false):Promise<{generatedAt:string;watermark:string;cells:Array<{meetingId:string;membershipId:string;rubricId:string;amount:number;cellVersion:number;updatedAt:string;actorId?:string;nature?:string;isFirstEntry?:boolean;previousAmount?:number;reason?:string;hasOpenDispute?:boolean;meetingClosed?:boolean;reviewRequired?:boolean;reviewDecision?:string}>}>{
     if(!this.activeGroupId)return{generatedAt:new Date().toISOString(),watermark:'',cells:[]};
     if(cachedOnly)return await this.cached<{generatedAt:string;watermark:string;cells:any[]}>('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/financial-cells/snapshot')??{generatedAt:new Date().toISOString(),watermark:'',cells:[]};
-    return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/financial-cells/snapshot`);
+    return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/financial-cells/snapshot`,forceLive?{cache:'no-store'}:undefined);
   }
 
   async previewOfflineFinancialConfrontation():Promise<{generatedAt:string;watermark:string;rows:Array<{
@@ -1457,10 +1635,13 @@ export class ConnectedApplication {
     serverChangedSinceBaseline:boolean;sameAmount:boolean;
   }>}>{
     const queuedById=new Map(this.outbox.list().map(x=>[x.id,x]));
-    const pending=this.pendingFinancialCellTargets().filter(x=>(queuedById.get(x.outboxId)?.payload as any)?.recordedOffline!==false);
+    const pending=this.pendingFinancialCellTargets().filter(x=>(x.status==='CONFLICT'&&x.businessStatus==='CLOCK_REVIEW')||(queuedById.get(x.outboxId)?.payload as any)?.recordedOffline!==false);
     if(!pending.length)return{generatedAt:new Date().toISOString(),watermark:'',rows:[]};
-    const snapshot=await this.financialCellSnapshot(),byCell=new Map<string,any>();
-    if(this.usingOfflineSnapshot)throw Error('CONFRONTATION_SERVER_UNAVAILABLE');
+    if(!this.activeGroupId)return{generatedAt:new Date().toISOString(),watermark:'',rows:[]};
+    let snapshot:{generatedAt:string;watermark:string;cells:any[]};
+    try{snapshot=await this.financialCellSnapshot(false,true);}
+    catch(error){if(error instanceof Error&&error.message==='NETWORK_UNAVAILABLE')throw Error('CONFRONTATION_SERVER_UNAVAILABLE');throw error;}
+    const byCell=new Map<string,any>();
     for(const row of snapshot.cells??[])byCell.set(JSON.stringify([row.meetingId,row.membershipId,row.rubricId]),row);
     const rows=pending.map(item=>{
       const canonical=byCell.get(JSON.stringify([item.meetingId,item.membershipId,item.rubricId]))??{};
@@ -1484,10 +1665,11 @@ export class ConnectedApplication {
     for(const row of preview.rows){
       const item=this.outbox.list().find(x=>x.id===row.outboxId),p=item?.payload as any;
       if(this.activeGroupId!==groupId||this.actorId!==actorId||this.tenantId!==tenantId||!item||item.actorId!==this.actorId||item.tenantId!==this.tenantId||p?.groupId!==this.activeGroupId||['CONFIRMED','SYNCING','CANCELLED'].includes(item.status))throw Error('CONFRONTATION_DECISION_STALE');
+      const isClockReview=item.status==='CONFLICT'&&(item.lastResult as any)?.status==='CLOCK_REVIEW';
       if(keep.has(row.outboxId)){
         await this.cancelOutboxItem(row.outboxId);
         resolved.push({...row,retainedAmount:row.canonicalAmount,retainedVersion:row.canonicalVersion});
-      }else if(row.serverChangedSinceBaseline&&!row.sameAmount){
+      }else if((row.serverChangedSinceBaseline||isClockReview)&&!row.sameAmount){
         // Explicitly choosing a divergent local amount is a NEW validation.
         // Keep the old intent, original date and command key in the audit trail.
         // Commit its replacement before cancellation, so an interrupted device
@@ -1496,7 +1678,7 @@ export class ConnectedApplication {
         if(this.activeGroupId!==groupId||this.actorId!==actorId||this.tenantId!==tenantId)throw Error('CONFRONTATION_DECISION_STALE');
         await this.setFinancialCellTarget({meetingId:row.meetingId,membershipId:row.membershipId,rubricId:row.rubricId,
           targetAmount:row.localAmount,currentAmount:row.canonicalAmount,currentVersion:row.canonicalVersion,
-          reason:'[OFFLINE_CONFRONTATION] Reconfirmation explicite de '+item.idempotencyKey+' · '+row.canonicalAmount+' → '+row.localAmount,deferSync:true});
+          reason:'[OFFLINE_CONFRONTATION] Reconfirmation explicite de '+item.idempotencyKey+' · '+row.canonicalAmount+' → '+row.localAmount,deferSync:true,recordedOffline:!this.financialRecordedAnchor().clockAnchorId});
         await this.cancelOutboxItem(row.outboxId);
       }
     }
@@ -1537,11 +1719,11 @@ export class ConnectedApplication {
     return [...(this.liveFinancialCells.get(scope)?.values()??[])].map(x=>structuredClone(x));
   }
 
-  async ledger():Promise<{summary:LedgerSummary;entries:LedgerEntry[];receipts:Array<ContributionReceipt & {netAmount?:number;localPending?:boolean;localPendingStatus?:string}>;cellRevisions:Array<{meetingId:string;membershipId:string;rubricId:string;currency:string;version:number}>;liveCells?:FinancialLiveCellProjection[]}>{
+  async ledger(options:{snapshotOnly?:boolean}={}):Promise<{summary:LedgerSummary;entries:LedgerEntry[];receipts:Array<ContributionReceipt & {netAmount?:number;localPending?:boolean;localPendingStatus?:string}>;cellRevisions:Array<{meetingId:string;membershipId:string;rubricId:string;currency:string;version:number}>;liveCells?:FinancialLiveCellProjection[]}>{
     if(!this.activeGroupId)return{summary:{currency:'XAF',cashBalance:0,memberFundsLiability:0,entryCount:0},entries:[],receipts:[],cellRevisions:[]};
     const path=`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/ledger`;
     let base:{summary:LedgerSummary;entries:LedgerEntry[];receipts:Array<ContributionReceipt & {netAmount?:number;localPending?:boolean;localPendingStatus?:string}>;cellRevisions:Array<{meetingId:string;membershipId:string;rubricId:string;currency:string;version:number}>};
-    try{base=await this.request(path);}
+    try{base=await this.request(path,options.snapshotOnly?{snapshotOnly:true}:{});}
     catch(error){
       if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;
       base=await this.cached<typeof base>(path)??{summary:{currency:'XAF',cashBalance:0,memberFundsLiability:0,entryCount:0},entries:[],receipts:[],cellRevisions:[]};
@@ -1571,7 +1753,7 @@ export class ConnectedApplication {
   }
   async reverseLedgerEntry(entryId:string,reason:string):Promise<LedgerEntry>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/ledger/${encodeURIComponent(entryId)}/reverse`,{method:'POST',body:JSON.stringify({reason})});}
 
-  async cashboxReconciliations():Promise<CashboxReconciliationRecord[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/cashbox/reconciliations`);}
+  async cashboxReconciliations(options:{snapshotOnly?:boolean}={}):Promise<CashboxReconciliationRecord[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/cashbox/reconciliations`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async reconcileCashbox(input:{openingCash:number;cashIn:number;cashOut:number;countedClosing:number;meetingId?:string}):Promise<CashboxReconciliationRecord>{
     if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');
     if(!this.isOffline())try{return await this.request<CashboxReconciliationRecord>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/cashbox/reconciliations`,{method:'POST',body:JSON.stringify({...input,currency:'XAF'})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
@@ -1580,13 +1762,13 @@ export class ConnectedApplication {
     await this.patchCachedArray<CashboxReconciliationRecord>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/cashbox/reconciliations`,rows=>[...rows,record]);
     await this.queueLocal('CASHBOX_RECONCILE_V1',{groupId:this.activeGroupId,...input,currency:'XAF'},record.id);return record;
   }
-  async expenses(input:{meetingId?:string;membershipId?:string;rubricId?:string;scope?:string}={}):Promise<any[]>{if(!this.activeGroupId)return[];const q=new URLSearchParams();for(const [k,v] of Object.entries(input))if(v)q.set(k,String(v));return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/expenses?${q}`);}
+  async expenses(input:{meetingId?:string;membershipId?:string;rubricId?:string;scope?:string;snapshotOnly?:boolean}={}):Promise<any[]>{if(!this.activeGroupId)return[];const {snapshotOnly,...params}=input;const q=new URLSearchParams();for(const [k,v] of Object.entries(params))if(v)q.set(k,String(v));return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/expenses?${q}`,snapshotOnly?{snapshotOnly:true}:{});}
   async openSupportCase(summary:string):Promise<CaseRecord>{return this.request('/api/v1/cases',{method:'POST',body:JSON.stringify({summary,groupId:this.activeGroupId})});}
   async careCases():Promise<any>{return this.request('/api/v1/care/cases',{cache:'no-store'});}
   async createCareCase(input:{summary:string;category:string;groupId?:string;idempotencyKey:string}):Promise<CaseRecord>{if(!await this.canAttemptCriticalWrite())throw Error('NETWORK_UNAVAILABLE');return this.request('/api/v1/care/cases',{method:'POST',body:JSON.stringify(input)});}
   async careCase(id:string):Promise<any>{return this.request(`/api/v1/care/cases/${encodeURIComponent(id)}`,{cache:'no-store'});}
   async commandCareCase(id:string,input:Record<string,unknown>):Promise<any>{if(!await this.canAttemptCriticalWrite())throw Error('NETWORK_UNAVAILABLE');return this.request(`/api/v1/care/cases/${encodeURIComponent(id)}/commands`,{method:'POST',body:JSON.stringify(input)});}
-  async inboxItems(options:{requireServer?:boolean}={}):Promise<Array<{id:string;kind:string;title:string;priority:string;status:string;groupId?:string;dueAt?:string;openedAt?:string;waitingFor?:'YOU'|'CASE_REVIEW'|'PARTY_NOT_SPECIFIED';sourceType?:string;sourceId?:string}>>{return this.request('/api/v1/inbox',options.requireServer?{cache:'no-store'}:{});}
+  async inboxItems(options:{requireServer?:boolean;timeoutMs?:number}={}):Promise<Array<{id:string;kind:string;title:string;priority:string;status:string;groupId?:string;dueAt?:string;openedAt?:string;waitingFor?:'YOU'|'CASE_REVIEW'|'PARTY_NOT_SPECIFIED';sourceType?:string;sourceId?:string}>>{return this.request('/api/v1/inbox',{...(options.requireServer?{cache:'no-store'}:{}),timeoutMs:options.timeoutMs??25000});}
 
   async productCatalog():Promise<{version:string;count:number;capabilities:ReturnType<ConnectedApplication['productModules']>}>{
     try{return await this.request('/api/v1/product/capabilities');}
@@ -1687,11 +1869,11 @@ export class ConnectedApplication {
     if(snapshot?.cells){for(const cell of snapshot.cells)if(cell.meetingId===input.meetingId&&cell.membershipId===input.membershipId&&cell.rubricId===input.rubricId&&Number(cell.cellVersion)===input.cellVersion&&Math.abs(Number(cell.amount))===input.amount){cell.reviewRequired=input.decision!=='APPROVE';cell.reviewDecision=input.decision;}await this.saveCached(path,snapshot,'SERVER');}
     if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('eco:financial-review-confirmed',{detail:input}));
   }
-  async setFinancialCellTarget(input:{meetingId:string;membershipId:string;rubricId:string;targetAmount:number;currentAmount?:number;currentVersion?:number;reason?:string;deferSync?:boolean}):Promise<any>{
+  async setFinancialCellTarget(input:{meetingId:string;membershipId:string;rubricId:string;targetAmount:number;currentAmount?:number;currentVersion?:number;reason?:string;deferSync?:boolean;idempotencyKey?:string;recordedOffline?:boolean}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(!Number.isSafeInteger(input.targetAmount)||input.targetAmount<0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
-    const current=Number(input.currentAmount??0),currentVersion=Number(input.currentVersion??0),operationKey='cell-target:'+makeId('op');
-    const payload={groupId:this.activeGroupId,meetingId:input.meetingId,membershipId:input.membershipId,rubricId:input.rubricId,targetAmount:input.targetAmount,baselineValue:current,baselineVersion:currentVersion,reason:input.reason??'',recordedAtClient:new Date().toISOString(),...this.financialRecordedAnchor()};
+    const current=Number(input.currentAmount??0),currentVersion=Number(input.currentVersion??0),operationKey=input.idempotencyKey?.trim()||('cell-target:'+makeId('op'));
+    const payload={groupId:this.activeGroupId,meetingId:input.meetingId,membershipId:input.membershipId,rubricId:input.rubricId,targetAmount:input.targetAmount,baselineValue:current,baselineVersion:currentVersion,reason:input.reason??'',recordedAtClient:new Date().toISOString(),...(input.recordedOffline!==undefined?{recordedOffline:input.recordedOffline}:{}),...this.financialRecordedAnchor()};
     // Persist the exact target command before attempting transport. If the HTTP
     // response is lost after commit, the same idempotency key is replayed later.
     const item=await this.queueLocal('FINANCIAL_CELL_CORRECTION_PROPOSAL_V2',payload,operationKey);
@@ -1752,7 +1934,7 @@ export class ConnectedApplication {
     if(!groupId||!id)throw Error('NOTICE_SCOPE_REQUIRED');
     return this.request('/api/v1/groups/'+encodeURIComponent(groupId)+'/notifications/'+encodeURIComponent(id)+'/read',{method:'POST',body:'{}'});
   }
-  async trashItems():Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/trash`);}
+  async trashItems(options:{timeoutMs?:number}={}):Promise<any[]>{if(!this.activeGroupId)return[];return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/trash`,options.timeoutMs?{timeoutMs:options.timeoutMs}:{});}
   async moveToTrash(kind:'MEETING'|'MEMBER'|'RUBRIC'|'GROUP',entityId:string):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/trash`,{method:'POST',body:JSON.stringify({kind,entityId})});}
   async restoreTrashItem(trashId:string):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/trash/${encodeURIComponent(trashId)}/restore`,{method:'POST',body:'{}'});}
   async groupTrashItems():Promise<any[]>{return this.request('/api/v1/trash/groups');}
@@ -1847,8 +2029,8 @@ export class ConnectedApplication {
     const plan=(await this.localSpecializedRecords('savings')).find(x=>x.id===id);if(!plan)throw Error('SAVINGS_PLAN_NOT_FOUND');const balance=Number(plan.data?.localBalance??0);if(balance<amount)throw Error('INSUFFICIENT_SAVINGS_BALANCE');const updated={...plan,data:{...plan.data,localBalance:balance-amount},updatedAt:new Date().toISOString()};
     await this.saveLocalSpecialized('savings',updated);const entry=await this.patchLocalCashMovement({amount,direction:'out',kind:'cash_out',sourceType:'savings_plan',sourceId:id,idempotencyKey:key,descriptionCode:'LEDGER_SAVINGS_WITHDRAWAL'});await this.queueLocal('SAVINGS_WITHDRAW_V1',{groupId:this.activeGroupId,planId:id,amount,idempotencyKey:key},key);return entry;
   }
-  async recordOpeningBalance(amount:number,note:string):Promise<any>{
-    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!Number.isSafeInteger(amount)||amount<=0)throw Error('INVALID_AMOUNT');const clean=note.trim();if(!clean)throw Error('NOTE_REQUIRED');const key=makeId('opening');
+  async recordOpeningBalance(amount:number,note:string,idempotencyKey?:string):Promise<any>{
+    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!Number.isSafeInteger(amount)||amount<=0)throw Error('INVALID_AMOUNT');const clean=note.trim();if(!clean)throw Error('NOTE_REQUIRED');const key=idempotencyKey?.trim()||makeId('opening');
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/ledger/opening-balance',{method:'POST',body:JSON.stringify({amount,note:clean,currency:'XAF',idempotencyKey:key})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const entry=await this.patchLocalCashMovement({amount,direction:'in',kind:'opening_balance',sourceType:'opening_balance',sourceId:'local-opening-'+key,idempotencyKey:key,descriptionCode:'LEDGER_OPENING_BALANCE'});await this.queueLocal('OPENING_BALANCE_V1',{groupId:this.activeGroupId,amount,note:clean,currency:'XAF',idempotencyKey:key},key);return entry;
   }
@@ -1899,7 +2081,7 @@ export class ConnectedApplication {
   }
   async saveGroupShop(input:{name:string;tagline?:string;visibility?:'GROUP_ONLY'|'PUBLIC';locality?:string;categories?:string[]}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/shop',{method:'POST',body:JSON.stringify(input)});}
   async myShops():Promise<any[]>{return this.request('/api/v1/market/shops/mine',{cache:'no-store'});}
-  async createPersonalShop(input:any):Promise<any>{return this.request('/api/v1/market/shops',{method:'POST',body:JSON.stringify(input)});}
+  async createPersonalShop(input:any):Promise<any>{return this.request('/api/v1/market/shops',{method:'POST',body:JSON.stringify(input),timeoutMs:25000});}
   async configurePersonalShop(id:string,input:any):Promise<any>{return this.request('/api/v1/market/shops/'+encodeURIComponent(id)+'/settings',{method:'POST',body:JSON.stringify(input)});}
   async setShopCollaborator(id:string,input:any):Promise<any>{return this.request('/api/v1/market/shops/'+encodeURIComponent(id)+'/collaborators',{method:'POST',body:JSON.stringify(input)});}
   async personalShopWorkspace(id:string):Promise<any>{return this.request('/api/v1/market/shops/'+encodeURIComponent(id)+'/workspace',{cache:'no-store'});}
@@ -2567,7 +2749,7 @@ export class ConnectedApplication {
   async ledgerAnomalies():Promise<Array<{code:string;entryId?:string;details:string}>>{if(!this.activeGroupId)return[];return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/ledger/anomalies');}
   calendarIcsUrl():string{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.baseUrl+'/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/calendar.ics';}
 
-  async listWorkspaceRecords(moduleId?:string,groupId?:string):Promise<WorkspaceRecord[]>{const p=new URLSearchParams();if(moduleId)p.set('moduleId',moduleId);if(groupId)p.set('groupId',groupId);return this.request(`/api/v1/workspaces?${p}`);}
+  async listWorkspaceRecords(moduleId?:string,groupId?:string,options:{snapshotOnly?:boolean}={}):Promise<WorkspaceRecord[]>{const p=new URLSearchParams();if(moduleId)p.set('moduleId',moduleId);if(groupId)p.set('groupId',groupId);return this.request(`/api/v1/workspaces?${p}`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async groupModels(groupId=this.activeGroupId):Promise<any[]>{if(!groupId)return[];const r=await this.request('/api/v1/groups/'+encodeURIComponent(groupId)+'/models') as any;return r.items??[];}
   async visibleGroupModels():Promise<any[]>{const r=await this.request('/api/v1/group-models') as any;return r.items??[];}
   async captureGroupModel(groupId:string,input:any):Promise<any>{return this.request('/api/v1/groups/'+encodeURIComponent(groupId)+'/models',{method:'POST',body:JSON.stringify(input)});}
@@ -2641,3 +2823,5 @@ export class ConnectedApplication {
   async universe(){const server=await this.request<{groups:number;inbox:number;audit:number}>('/api/v1/universe');return{...server,pendingSync:this.outbox.list().filter(x=>x.status!=='CONFIRMED').length};}
 }
 
+
+export * from './group-onboarding-commit.js';

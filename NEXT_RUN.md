@@ -1,3 +1,7 @@
+## Chantier additif 10 lots (3 décembre 2026) — état local
+
+Branche `feat/eco-v46-ten-lots-20261203` issue de `0de8b553382c03bad43444c7213bb2ef0346e318` ; alignement documentaire public sur `Serge-As/utrae` (`docs/align-urae-public-20261203`). Ne pas modifier Fiscalibre ni les 65 workflows `.yml`. Ne pas pousser vers `main` ni déployer avant approbation et exécution du protocole terrain T01–T12. `realMoneyEnabled=false ; FIELD_ACCEPTED=NOT_ACCEPTED`. Crédits exacts non mesurables.
+
 ## Fiscalibre — candidate v45, complément du 3 novembre en qualification
 
 Route autonome dans Eco `/fiscalibre/`, porte sous connexion et inscription, session absolue d’une heure avec reverrouillage d’onglet ouvert ; guide du gestionnaire inspiré du manuel privé sans publication de son original. 39 tests Fiscalibre et TypeScript complet réussis localement ; Chrome 360 px : 36 sous-pages, guide, sauvegarde et expiration synthétique vérifiés. La qualification Linux complète, la sauvegarde D1/source relue et la livraison du nouveau SHA restent à prouver. API DGI/CNPS désactivée ; aucune donnée financière Eco modifiée. `realMoneyEnabled=false ; FIELD_ACCEPTED=NOT_ACCEPTED`.

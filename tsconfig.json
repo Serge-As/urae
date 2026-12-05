@@ -24,5 +24,9 @@
     "workers/**/*.ts",
     "packages/**/*.ts",
     "apps/web/src/**/*.js"
+  ],
+  "exclude": [
+    "apps/web/src/startup-guard.js",
+    "apps/web/src/nomodule-fallback.js"
   ]
 }
