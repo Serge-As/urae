@@ -1854,7 +1854,7 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
       matrixMeetingId=selectedMeeting;root.dataset.meetingId=selectedMeeting;
       const numberHead=document.createElement('th');numberHead.textContent=tx('N°','No.');numberHead.className='member-number-column';hr.append(numberHead);
       const memberHead=document.createElement('th');memberHead.textContent=tx('Membre','Member');
-      const colToggle=document.createElement('button');colToggle.type='button';colToggle.className='eco-member-col-toggle';colToggle.textContent='⇄';colToggle.title=tx('Agrandir / réduire','Expand / compact');colToggle.setAttribute('aria-label',tx('Agrandir ou réduire la colonne Membre','Expand or compact Member column'));
+      const colToggle=document.createElement('button');colToggle.type='button';colToggle.className='eco-member-col-toggle';colToggle.innerHTML='<svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg>';colToggle.title=tx('Agrandir / réduire','Expand / compact');colToggle.setAttribute('aria-label',tx('Agrandir ou réduire la colonne Membre','Expand or compact Member column'));
       table.classList.toggle('member-col-expanded',mobileMemberColExpanded);colToggle.setAttribute('aria-pressed',String(mobileMemberColExpanded));
       colToggle.onclick=event=>{event.stopPropagation();mobileMemberColExpanded=!mobileMemberColExpanded;table.classList.toggle('member-col-expanded',mobileMemberColExpanded);colToggle.setAttribute('aria-pressed',String(mobileMemberColExpanded));};
       memberHead.append(colToggle);hr.append(memberHead);
