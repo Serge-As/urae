@@ -2,8 +2,9 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <script src="/src/startup-guard.js?v=15245" defer></script>
+  <script nomodule src="/src/nomodule-fallback.js?v=15245" defer></script>
   <meta name="theme-color" content="#1f6b4f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -49,6 +50,7 @@
     <div class="top-actions"><label class="eco-language-picker eco-top-language" aria-label="Langue de l’interface"><select id="topLanguageSelect" data-eco-language-control aria-label="Choisir la langue / Choose language"><option value="fr">FR</option><option value="en">EN</option></select></label><span id="accountName"></span><button id="claimLocalAccountBtn" type="button" class="primary" hidden>Finaliser le compte local</button><button id="logoutBtn" type="button" class="ghost">Déconnexion</button>
       <label class="workspace-mode-picker">Affichage<select id="workspaceUiMode" aria-label="Mode d’affichage"><option value="visual">Visuel · compact</option><option value="senior">Senior · agrandi</option><option value="assisted">Assisté · guidé</option></select></label>
       <span id="connectivity" class="pill">● …</span>
+      <button id="mobileTopbarToggle" type="button" class="ghost mobile-topbar-toggle" aria-expanded="true" aria-controls="mobileTopbarActions" aria-label="Afficher ou masquer les options d’en-tête">⚙</button>
       <button id="installBtn" class="ghost" hidden>Installer</button>
       <button id="refreshBtn" class="ghost">Actualiser</button>
     </div>
@@ -292,6 +294,7 @@
                 <label id="historicalCreatedAtWrap" hidden>Date réelle de création<input id="historicalCreatedAt" type="date"></label>
                 <label id="currentExerciseLabelWrap" hidden>Exercice actuellement en cours<input id="currentExerciseLabel" placeholder="Ex. 2026-2027"></label>
                 <label class="full" id="historyNoteWrap" hidden>Contexte / histoire connue<textarea id="historyNote" rows="3" placeholder="Ex. créée en 2014, tenue sur papier puis Excel, exercice déjà commencé…"></textarea></label>
+                <div id="onboardingIntakePanel" class="full stack"></div>
               </fieldset>
 
               <fieldset class="launch-step-panel full" data-launch-step="2" hidden>
@@ -566,6 +569,11 @@
                 <label>Montant XAF<input id="contributionAmount" type="number" min="1" step="1" value="2000" required></label>
                 <label class="full">Motif si opération tardive<textarea id="lateReason" rows="2" placeholder="Ex. retardataire autorisé par Président + Trésorier"></textarea></label>
                 <input id="lateApprovers" type="hidden" value=""><p class="hint full">Les accords sont liés au compte connecté. Le parcours de quorum avec plusieurs personnes reste à compléter.</p>
+                <details id="momoSmsPrefillPanel" class="full">
+                  <summary>Pré-remplir depuis un SMS MoMo / Orange Money (facultatif · aucune écriture automatique)</summary>
+                  <label class="full">Coller le SMS reçu localement<textarea id="momoSmsInput" rows="2" placeholder="Ex. MTN MoMo : Vous avez recu 5000 FCFA de Maman Marie. Ref: MP261203.1234"></textarea></label>
+                  <button id="momoSmsApplyBtn" type="button" class="secondary">Pré-remplir le montant (sans enregistrer)</button>
+                </details>
                 <button id="recordCashBtn" class="primary">Enregistrer</button>
               </form>
             </section>

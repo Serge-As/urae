@@ -137,13 +137,11 @@ test('real financial matrix validates click, Enter, closed-session first entry a
 
   const replaceCell=cell(ids.rubricIds[0]);
   await replaceCell.locator('.cell-target-input').fill('500');
-  page.once('dialog',dialog=>dialog.accept('Correction E2E 1000 vers 500'));
-  await replaceCell.locator('.cell-validate').click();await settleWorkDialog(page);
+  await replaceCell.locator('.cell-validate').click();await settleWorkDialog(page,'Correction E2E 1000 vers 500');
   await expect.poll(()=>moneyValue(cell(ids.rubricIds[0]))).toBe(500);
   await expect.poll(()=>ledgerCellTotal(page,{...ids,rubricId:ids.rubricIds[0]})).toBe(500);
   await replaceCell.locator('.cell-target-input').fill('4000');
-  page.once('dialog',dialog=>dialog.accept('Correction E2E 500 vers 4000'));
-  await replaceCell.locator('.cell-target-input').press('Enter');await settleWorkDialog(page);
+  await replaceCell.locator('.cell-target-input').press('Enter');await settleWorkDialog(page,'Correction E2E 500 vers 4000');
   await expect.poll(()=>moneyValue(cell(ids.rubricIds[0]))).toBe(4000);
   await expect.poll(()=>ledgerCellTotal(page,{...ids,rubricId:ids.rubricIds[0]})).toBe(4000);
 
@@ -163,9 +161,8 @@ test('real financial matrix validates click, Enter, closed-session first entry a
   await page.locator('button[data-view="operations"]').first().click();
   await expect(page.locator('#meetingMatrix .canonical-financial-matrix')).toBeVisible();
   const closedCell=cell(ids.rubricIds[2]);
-  page.once('dialog',dialog=>dialog.accept('Régularisation E2E après clôture'));
   await closedCell.locator('.cell-target-input').fill('1500');
-  await closedCell.locator('.cell-validate').click();await settleWorkDialog(page);
+  await closedCell.locator('.cell-validate').click();await settleWorkDialog(page,'Régularisation E2E après clôture');
   await expect.poll(()=>moneyValue(cell(ids.rubricIds[2]))).toBe(1500);
   await expect.poll(()=>ledgerCellTotal(page,{...ids,rubricId:ids.rubricIds[2]})).toBe(1500);
 
@@ -216,6 +213,8 @@ test('real financial matrix validates click, Enter, closed-session first entry a
   await expect.poll(()=>moneyValue(cell(ids.rubricIds[3],ids.meetingId))).toBe(3000);
   await expect(cell(ids.rubricIds[3],ids.meetingId)).toContainText(/Enregistré sur cet appareil|synchro en attente/i);
 
+  const fullView=page.locator('#meetingMatrix').getByRole('button',{name:'Vue intégrale',exact:true});
+  if(await fullView.isVisible())await fullView.click();
   const offlineExpense=cell(ids.rubricIds[4],ids.meetingId);
   await offlineExpense.locator('.cell-target-input').fill('700');
   await offlineExpense.locator('.cell-validate').click();await settleWorkDialog(page);

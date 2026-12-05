@@ -190,3 +190,87 @@ export function extractVoiceFinancialEntriesByCandidates(raw:string,candidates:V
   }
   return results;
 }
+
+export interface OnboardingVoiceCommand {
+  raw: string;
+  action: 'SET_GROUP_NAME' | 'SET_CADENCE' | 'ADD_MEMBER' | 'ADD_RUBRIC' | 'SET_SESSION_DATE' | 'RECORD_PAYMENT' | 'SET_BENEFICIARY' | 'NEXT_STEP' | 'PREV_STEP' | 'REPEAT' | 'UNDO' | 'UNKNOWN';
+  groupName?: string;
+  cadence?: 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | 'CUSTOM';
+  memberName?: string;
+  rubricName?: string;
+  amount?: number;
+  sessionDate?: string;
+  readBack?: { confirmedAmount: number; smallNumberWarning: boolean; spokenText: string };
+}
+
+export function readBackOnboardingAmount(amount: number): { confirmedAmount: number; smallNumberWarning: boolean; spokenText: string } {
+  const safe = Number.isFinite(Number(amount)) ? Math.max(0, Math.round(Number(amount))) : 0;
+  // Crucial financial safety rule: small numbers 1..50 must NEVER be auto-multiplied
+  // by 1000. Read back literally and warn the user to clarify orally/manually.
+  const smallNumberWarning = safe >= 1 && safe <= 50;
+  const spokenText = smallNumberWarning
+    ? `Vous avez indiqué ${safe}. S’agit-il bien de ${safe} francs ou plutôt de ${safe} mille (${(safe * 1000).toLocaleString('fr-FR')} francs) ? Aucune multiplication automatique n’est appliquée.`
+    : `Montant lu : ${safe.toLocaleString('fr-FR')} francs CFA.`;
+  return { confirmedAmount: safe, smallNumberWarning, spokenText };
+}
+
+export function parseOnboardingVoiceCommand(transcript: string): OnboardingVoiceCommand {
+  const raw = String(transcript ?? '').trim();
+  const normalized = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  if (/^(?:suivant|etape suivante|continuer|valider)\b/.test(normalized)) return { raw, action: 'NEXT_STEP' };
+  if (/^(?:precedent|retour|revenir)\b/.test(normalized)) return { raw, action: 'PREV_STEP' };
+  if (/^(?:repeter|relire|redis)\b/.test(normalized)) return { raw, action: 'REPEAT' };
+  if (/^(?:annuler|effacer|corriger)\b/.test(normalized)) return { raw, action: 'UNDO' };
+
+  const grpMatch = raw.match(/(?:le\s+groupe\s+s['’]appelle|nom\s+du\s+groupe|groupe)\s+([A-Za-zÀ-ÿ0-9'’.\- ]{2,60})/i);
+  if (grpMatch && /groupe\s+s['’]appelle|nom\s+du\s+groupe/i.test(raw)) {
+    return { raw, action: 'SET_GROUP_NAME', groupName: grpMatch[1].trim() };
+  }
+
+  if (/\b(hebdomadaire|chaque\s+semaine|toutes\s+les\s+semaines)\b/.test(normalized)) return { raw, action: 'SET_CADENCE', cadence: 'WEEKLY' };
+  if (/\b(deux\s+fois\s+par\s+mois|quinzaine|bimensuel)\b/.test(normalized)) return { raw, action: 'SET_CADENCE', cadence: 'BIWEEKLY' };
+  if (/\b(mensuel|chaque\s+mois|tous\s+les\s+mois)\b/.test(normalized)) return { raw, action: 'SET_CADENCE', cadence: 'MONTHLY' };
+
+  const benMatch = raw.match(/(?:b[ée]n[ée]ficiaire|bouffe|re[çc]oit)\s*(?:est|:)?\s*([A-Za-zÀ-ÿ'’.\- ]{2,50})/i);
+  if (benMatch) {
+    return { raw, action: 'SET_BENEFICIARY', memberName: benMatch[1].trim() };
+  }
+
+  const addMemMatch = raw.match(/(?:ajouter\s+(?:un\s+)?membre|nouveau\s+membre|membre)\s+([A-Za-zÀ-ÿ'’.\- ]{2,50})/i);
+  if (addMemMatch && !/\d/.test(addMemMatch[1])) {
+    return { raw, action: 'ADD_MEMBER', memberName: addMemMatch[1].trim() };
+  }
+
+  const payMatch = raw.match(/(?:cotisation|versement|pay[ée]|a\s+donn[ée]|pour)\s+([A-Za-zÀ-ÿ'’.\- ]{2,45}?)\s+(?:de\s+|a\s+|:\s*)?(\d[\d\s]*)\s*(?:francs|f\s*cfa|cfa|xaf|f)?$/i)
+    || raw.match(/^([A-Za-zÀ-ÿ'’.\- ]{2,45}?)\s+(\d[\d\s]*)\s*(?:francs|f\s*cfa|cfa|xaf|f)?$/i);
+  if (payMatch) {
+    const num = Number(payMatch[2].replace(/\s+/g, ''));
+    if (Number.isSafeInteger(num) && num >= 0) {
+      return {
+        raw,
+        action: 'RECORD_PAYMENT',
+        memberName: payMatch[1].trim(),
+        amount: num,
+        readBack: readBackOnboardingAmount(num)
+      };
+    }
+  }
+
+  const rubricMatch = raw.match(/(?:rubrique|caisse|tontine)\s+([A-Za-zÀ-ÿ'’.\- ]{2,45}?)(?:\s+(?:de|a)?\s*(\d[\d\s]*))?$/i);
+  if (rubricMatch) {
+    const amount = rubricMatch[2] ? Number(rubricMatch[2].replace(/\s+/g, '')) : undefined;
+    return {
+      raw,
+      action: 'ADD_RUBRIC',
+      rubricName: rubricMatch[1].trim(),
+      amount,
+      ...(amount !== undefined ? { readBack: readBackOnboardingAmount(amount) } : {})
+    };
+  }
+
+  const dateMatch = raw.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/);
+  if (dateMatch) return { raw, action: 'SET_SESSION_DATE', sessionDate: dateMatch[1] };
+
+  return { raw, action: 'UNKNOWN' };
+}

@@ -18,40 +18,7 @@ if(duplicateTontine){
   duplicateTontine.replaceWith(notice);
 }
 
-// Mobile-first correction for the inline rubric editor. Nested two-column grids
-// were compressing inputs to a few characters on phones.
-const style=document.createElement('style');
-style.id='field-hardening-134-styles';
-style.textContent=`
-#view-launch .suggestion-inline-config,#view-launch .launch-rubric,#view-launch .rubric-settings{min-width:0;max-width:100%}
-#view-launch .suggestion-inline-config input,#view-launch .suggestion-inline-config select,#view-launch .suggestion-inline-config textarea{min-width:0;width:100%}
-.field-link-notice{border-style:dashed;background:#f8fcf9}
-.voice-live{display:inline-flex;align-items:center;gap:8px;color:var(--brand);font-weight:800}
-.voice-live::before{content:'●';animation:voicePulse 1.2s infinite}
-.loan-simulation-explain{grid-column:1/-1;padding:12px;border-radius:12px;background:#f6faf7;border:1px dashed #b8cfc2}
-.loan-simulation-table{overflow:auto;margin-top:12px}.loan-simulation-table table{width:100%;min-width:760px;border-collapse:collapse}.loan-simulation-table th,.loan-simulation-table td{padding:9px;border:1px solid var(--line);text-align:right;white-space:nowrap}.loan-simulation-table th:first-child,.loan-simulation-table td:first-child{text-align:left}.loan-simulation-table th{background:#f5f2eb}
-@keyframes voicePulse{50%{opacity:.25}}
-@media(max-width:900px){
-  #view-launch .suggestion-review-card[data-rubric=true]{padding:52px 12px 14px!important}
-  #view-launch .suggestion-review-card[data-rubric=true]::before{left:14px;top:13px}
-  #view-launch .suggestion-inline-config{grid-column:1/-1;margin-left:0;margin-right:0;padding:10px!important}
-  #view-launch .suggestion-inline-config .form-grid,
-  #view-launch .suggestion-inline-config .launch-rubric,
-  #view-launch .suggestion-inline-config .rubric-settings,
-  #view-launch .launch-rubric .form-grid,
-  #view-launch .rubric-settings .form-grid{display:grid!important;grid-template-columns:minmax(0,1fr)!important;width:100%!important}
-  #view-launch .suggestion-inline-config .full,#view-launch .launch-rubric .full{grid-column:1!important}
-  #view-launch .suggestion-inline-config .actions{position:sticky;bottom:0;z-index:5;padding:10px 0;background:#fbfefa}
-  #view-launch .governance-upload{padding:10px}
-}
-@media(max-width:620px){
-  .content{padding-left:10px!important;padding-right:10px!important}
-  .panel{padding:14px!important}
-  #view-launch .suggestion-review-card{width:100%;overflow:visible}
-  #view-launch .suggestion-inline-config button{width:100%}
-}
-`;
-document.head.append(style);
+// Field hardening rules live in external /styles.css to comply with strict CSP style-src 'self'.
 
 // Continuous voice capture. Android/Chrome may end a recognition session after
 // a short silence even when continuous=true, so a controlled restart is used

@@ -46,10 +46,12 @@ export class MemberEnvelopeService{
    * It is not a second accounting engine and it never writes financial data. */
   async canonicalCells(groupId:Id,scope?:{membershipId:Id;meetingId?:Id}){
     const c=this.ctx(),access=await this.access(groupId);
-    let [positions,revisions,events,expenses,corrections]=await Promise.all([
+    let [positions,revisions,events,expenses,corrections,meetings]=await Promise.all([
       this.ledger.receiptPositions(c.tenantId,groupId),this.repo.listFinancialCellRevisions(c.tenantId,groupId),
-      this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.SHEET_EVENT',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.EXPENSE',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.CORRECTION_OUTBOX',groupId)
+      this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.SHEET_EVENT',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.EXPENSE',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.CORRECTION_OUTBOX',groupId),
+      this.repo.listMeetings(c.tenantId,groupId)
     ]);
+    const meetingsById=new Map(meetings.map(m=>[m.id,m]));
     // A passage never needs to reconstruct every other member's cell. Reuse
     // exactly the canonical sources and amounts, narrowing before aggregation.
     if(scope){const selected=(row:{membershipId?:unknown;meetingId?:unknown})=>row.membershipId===scope.membershipId&&(!scope.meetingId||row.meetingId===scope.meetingId);positions=positions.filter(selected);revisions=revisions.filter(selected);events=events.filter(x=>selected(x.data));expenses=expenses.filter(x=>selected(x.data));corrections=corrections.filter(x=>selected(x.data));}
@@ -66,8 +68,23 @@ export class MemberEnvelopeService{
     for(const e of expenses){const d=e.data;if(d.scope!=='SHEET'||e.status==='ARCHIVED')continue;const meetingId=String(d.meetingId??''),membershipId=String(d.membershipId??''),rubricId=String(d.rubricId??'');if(!meetingId||!membershipId||!rubricId)continue;const k=key(meetingId,membershipId,rubricId),old=cells.get(k);cells.set(k,{meetingId,membershipId,rubricId,amount:Number(old?.amount??0)-Math.abs(Number(d.amount??0)),cellVersion:Number(old?.cellVersion??0)+1,updatedAt:e.updatedAt??e.createdAt,actorId:e.createdBy,nature:'OUTFLOW'});}
     const reviews=access.manager?await this.repo.listWorkspaceRecords(c.tenantId,'MEETING.CELL_REVIEW',groupId):[];
     const visible=[...cells.values()].filter(x=>access.manager||x.membershipId===access.membership?.id).map(cell=>{
-      const review=reviews.filter(r=>r.createdBy===c.actorId&&r.data.meetingId===cell.meetingId&&r.data.membershipId===cell.membershipId&&r.data.rubricId===cell.rubricId&&Number(r.data.cellVersion)===cell.cellVersion&&Number(r.data.amount)===Math.abs(cell.amount)).sort((a,b)=>Number(b.data.reviewSequence??0)-Number(a.data.reviewSequence??0)||b.updatedAt.localeCompare(a.updatedAt))[0];
-      return{...cell,reviewRequired:Boolean(access.manager&&cell.actorId&&cell.actorId!==c.actorId&&review?.data.decision!=='APPROVE'),reviewDecision:review?String(review.data.decision):undefined};
+      const cellReviews=reviews.filter(r=>r.data.meetingId===cell.meetingId&&r.data.membershipId===cell.membershipId&&r.data.rubricId===cell.rubricId&&Number(r.data.cellVersion)===cell.cellVersion&&Number(r.data.amount)===Math.abs(cell.amount));
+      const review=cellReviews.filter(r=>r.createdBy===c.actorId).sort((a,b)=>Number(b.data.reviewSequence??0)-Number(a.data.reviewSequence??0)||b.updatedAt.localeCompare(a.updatedAt))[0];
+      const latestByManager=new Map<string,any>();
+      for(const r of cellReviews.slice().sort((a,b)=>Number(a.data.reviewSequence??0)-Number(b.data.reviewSequence??0)||a.updatedAt.localeCompare(b.updatedAt)))latestByManager.set(r.createdBy,r);
+      const hasOpenDispute=[...latestByManager.values()].some(r=>String(r.data.decision)==='RESERVE');
+      const cellCorrections=corrections.filter(x=>x.data.meetingId===cell.meetingId&&x.data.membershipId===cell.membershipId&&x.data.rubricId===cell.rubricId).sort((a,b)=>Number(b.data.cellVersion??0)-Number(a.data.cellVersion??0)||b.updatedAt.localeCompare(a.updatedAt));
+      const latestCorrection=cellCorrections.find(x=>Number(x.data.cellVersion)===cell.cellVersion)??cellCorrections[0];
+      const cellPositions=positions.filter(p=>p.meetingId===cell.meetingId&&p.membershipId===cell.membershipId&&p.rubricId===cell.rubricId);
+      const cellSpecializedCount=events.filter(x=>String(x.data.meetingId??'')===cell.meetingId&&String(x.data.membershipId??'')===cell.membershipId&&String(x.data.rubricId??'')===cell.rubricId).length+expenses.filter(x=>x.data.scope==='SHEET'&&x.status!=='ARCHIVED'&&String(x.data.meetingId??'')===cell.meetingId&&String(x.data.membershipId??'')===cell.membershipId&&String(x.data.rubricId??'')===cell.rubricId).length;
+      const isFirstEntry=cell.nature==='CONTRIBUTION'
+        ? Boolean(cell.cellVersion<=1&&cellCorrections.length<=1&&(!latestCorrection||Number(latestCorrection.data.cellVersion??1)===1)&&cellPositions.length<=1&&cellPositions.every(p=>Number((p as any).reversedAmount??0)===0)&&Math.abs(cell.amount)>0)
+        : Boolean(cell.cellVersion<=1&&cellSpecializedCount<=1);
+      const rawPrev=latestCorrection?.data?.previousAmount;
+      const previousAmount=!isFirstEntry&&rawPrev!==undefined&&rawPrev!==null&&Number.isFinite(Number(rawPrev))?Number(rawPrev):undefined;
+      const reason=latestCorrection?.data?.reason?String(latestCorrection.data.reason):undefined;
+      const meetingClosed=meetingsById.get(cell.meetingId)?.status==='closed';
+      return{...cell,isFirstEntry,previousAmount,reason,hasOpenDispute,meetingClosed,reviewRequired:Boolean(access.manager&&cell.actorId&&cell.actorId!==c.actorId&&review?.data.decision!=='APPROVE'),reviewDecision:review?String(review.data.decision):undefined};
     });
     const watermark=visible.reduce((n,x)=>Math.max(n,Date.parse(x.updatedAt)||0),0);
     return{cells:visible,watermark,generatedAt:now()};

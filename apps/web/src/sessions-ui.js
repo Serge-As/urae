@@ -23,11 +23,41 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
   let activeTab='overview';
   let lastRealMeetingId='';
   let tabRenderGeneration=0;
+  let syncBadge=null;
 
-  const context=async()=>{
+  const formatTimeShort=iso=>{
+    if(!iso)return'';
+    try{return new Intl.DateTimeFormat(document.documentElement.lang==='en'?'en-GB':'fr-FR',{hour:'2-digit',minute:'2-digit'}).format(new Date(iso));}
+    catch{return'';}
+  };
+  const updateSyncBadge=(groupId,snapshotOnly)=>{
+    if(!root)return;
+    if(!syncBadge||!syncBadge.isConnected){
+      syncBadge=byId('sessionsSyncBadge')??el('div',undefined,'sessions-sync-badge');
+      syncBadge.id='sessionsSyncBadge';
+      syncBadge.setAttribute('aria-live','polite');
+      root.parentElement?.insertBefore(syncBadge,root);
+    }
+    if(!groupId){syncBadge.hidden=true;return;}
+    syncBadge.hidden=false;
+    if(snapshotOnly){
+      syncBadge.dataset.mode='cached';
+      void (app.lastSnapshotSyncAt?.('/api/v1/groups/'+encodeURIComponent(groupId)+'/ledger')??Promise.resolve(null)).then(ts=>{
+        if(!syncBadge||syncBadge.dataset.mode!=='cached')return;
+        const hhmm=formatTimeShort(ts);
+        syncBadge.textContent=hhmm?t('Copie locale · synchronisée à ','Local copy · synced at ')+hhmm:t('Copie locale · synchronisation en cours…','Local copy · syncing…');
+      }).catch(()=>{});
+    }else{
+      syncBadge.dataset.mode='live';
+      const hhmm=formatTimeShort(new Date().toISOString());
+      syncBadge.textContent=t('Synchronisé à ','Synced at ')+hhmm;
+    }
+  };
+
+  const context=async(options={})=>{
     const group=getGroups().find(x=>x.id===app.activeGroup()),members=getMembers(),meetings=getMeetings().slice().sort((a,b)=>String(meetingAt(a)).localeCompare(String(meetingAt(b)))),rubrics=getRubrics();
     if(!group)return{group:null,members,meetings,rubrics,me:{isManager:false,membership:null},meeting:null};
-    const remoteMe=await app.groupMe().catch(()=>({isManager:false,membership:null}));
+    const remoteMe=options.cycleMe??await app.groupMe(options.snapshotOnly?{snapshotOnly:true}:{}).catch(()=>({isManager:false,membership:null}));
     const actor=String(app.currentActor?.()??''),localMembership=members.find(x=>String(x.userId??'')===actor&&x.status!=='left')??null,managerRoles=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
     const localManager=String(group.createdBy??'')===actor||Boolean((localMembership?.roles??[]).some(role=>managerRoles.has(String(role).toLowerCase())));
     // Offline snapshots may not contain /me yet. Never demote a locally-known manager
@@ -37,20 +67,27 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     return{group,members,meetings,rubrics,me,meeting,cumulative:wanted==='__cumulative__'};
   };
 
-  const ensurePicker=async()=>{
+  const ensurePicker=c=>{
     if(!select)return;
-    const {meetings,meeting}=await context(),before=select.value;
+    const {meetings}=c,before=select.value;
     select.replaceChildren();
     select.append(new Option(t('★ Feuille récapitulative · exercice / cycle','★ Cumulative sheet · exercise / cycle'),'__cumulative__'));
-    if(!meetings.length){select.disabled=false;select.value='__cumulative__';return;}
+    const realMeetings=meetings.filter(x=>x.status!=='cancelled');
+    if(!realMeetings.length){select.disabled=false;select.value='__cumulative__';return;}
     select.disabled=false;
-    for(const m of meetings.filter(x=>x.status!=='cancelled'))select.append(new Option(meetingLabel(m)+' · '+(isOpen(m)?t('ouverte','open'):t('clôturée','closed')),m.id));
-    select.value=before==='__cumulative__'||meetings.some(x=>x.id===before)?before:'__cumulative__';
+    for(const m of realMeetings)select.append(new Option(meetingLabel(m)+' · '+(isOpen(m)?t('ouverte','open'):t('clôturée','closed')),m.id));
+    const preferred=realMeetings.find(x=>isOpen(x))?.id??realMeetings.at(-1)?.id??'__cumulative__';
+    if(before&&((before==='__cumulative__'&&activeTab==='cumulative')||realMeetings.some(x=>x.id===before))){
+      select.value=before;
+    }else{
+      select.value=preferred;
+    }
+    if(select.value!=='__cumulative__')lastRealMeetingId=select.value;
   };
 
-  const renderTimeline=async()=>{
+  const renderTimeline=c=>{
     if(!timeline)return;timeline.replaceChildren();
-    const {meetings,meeting}=await context();
+    const {meetings,meeting}=c;
     if(!meeting){timeline.append(el('div',t('Aucune séance. Créez la première réunion.','No session. Create the first meeting.'),'empty-state'));return;}
     const index=meetings.findIndex(x=>x.id===meeting.id),previous=index>0?meetings[index-1]:null,next=index>=0&&index<meetings.length-1?meetings[index+1]:null;
     for(const [kind,m] of [[t('Précédente','Previous'),previous],[t('Actuelle','Current'),meeting],[t('Suivante','Next'),next]]){
@@ -77,7 +114,7 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
         const title=el('strong',(members.find(x=>x.id===item.membershipId)?.displayName??item.membershipId??item.cellKey)+' · '+(rubrics.find(x=>x.id===item.rubricId)?.name??item.rubricId??''));
         box.append(title,el('small',item.state+(item.selectedValue!==undefined?' · '+t('retenu : ','selected: ')+item.selectedValue:'')));
         const chips=el('div',undefined,'actions');
-        for(const p of item.proposals??[]){const b=button((p.label||p.actorId)+' : '+p.value);b.style.borderLeft='8px solid '+p.color;b.style.boxShadow='inset 0 0 0 1px '+p.color;b.onclick=()=>void(async()=>{try{b.disabled=true;await app.voteLiveConsensus(meeting.id,item.cellKey,p.actorId);notify(t('Choix transmis à tous les responsables.','Choice sent to all managers.'));await draw();}catch(e){showError(e);}finally{b.disabled=false;}})();chips.append(b);}
+        for(const [idx,p] of (item.proposals??[]).entries()){const b=button((p.label||p.actorId)+' : '+p.value,'consensus-proposal-chip');b.dataset.colorSlot=String(idx%8);b.onclick=()=>void(async()=>{try{b.disabled=true;await app.voteLiveConsensus(meeting.id,item.cellKey,p.actorId);notify(t('Choix transmis à tous les responsables.','Choice sent to all managers.'));await draw();}catch(e){showError(e);}finally{b.disabled=false;}})();chips.append(b);}
         box.append(chips);
         if(['MAJORITY_SELECTED','RESERVE_OPEN'].includes(item.state)){const reserve=button(t('Maintenir une donnée différente / réserve','Maintain different value / reserve'));reserve.onclick=()=>void(async()=>{const reason=prompt(t('Motif de la réserve :','Reserve reason:'))||'';if(!reason)return;try{await app.reserveLiveConsensus(meeting.id,item.cellKey,reason);notify(t('Réserve enregistrée sans bloquer la séance.','Reserve recorded without blocking the meeting.'));await draw();}catch(e){showError(e);}})();box.append(reserve);}
         if(item.selectedValue!==undefined&&['MAJORITY_SELECTED','UNANIMOUS','RESERVE_OPEN'].includes(item.state)){
@@ -91,11 +128,14 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     section.append(list);await draw();return section;
   };
 
-  const renderManagerIntelligence=async(c)=>{
+  const renderManagerIntelligence=async(c,prefetched={})=>{
     const {meeting,meetings,rubrics,members,me}=c;if(!meeting||!me.isManager)return null;
     const section=card(t('Assistant proactif de séance','Proactive session assistant'),'panel session-intelligence-panel');
     section.append(el('p',t('Eco-System analyse les éléments déjà connus et prépare une checklist. Aucun résultat de cet assistant ne modifie le Ledger, les règles ou la séance sans action humaine.','Eco-System analyses known facts and prepares a checklist. Nothing here changes the Ledger, rules or session without human action.'),'truth-notice'));
-    const [beneficiaries,cashboxes]=await Promise.all([app.meetingBeneficiaries(meeting.id).catch(()=>[]),app.cashboxReconciliations().catch(()=>[])]);
+    const [beneficiaries,cashboxes]=await Promise.all([
+      prefetched.beneficiaries?Promise.resolve(prefetched.beneficiaries):app.meetingBeneficiaries(meeting.id).catch(()=>[]),
+      prefetched.cashboxes?Promise.resolve(prefetched.cashboxes):app.cashboxReconciliations().catch(()=>[])
+    ]);
     const pendingEvidence=beneficiaries.filter(x=>!['DONE','CONFIRMED','RECEIVED'].includes(String(x.status??x.data?.status??'').toUpperCase())).length;
     const sorted=meetings.slice().sort((a,b)=>String(meetingAt(a)).localeCompare(String(meetingAt(b)))),pos=sorted.findIndex(x=>x.id===meeting.id),previous=pos>0?sorted[pos-1]:null;
     const latestFor=id=>cashboxes.filter(x=>x.meetingId===id).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
@@ -128,8 +168,8 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     return section;
   };
 
-  const renderOverview=async(c)=>{
-    const {group,meeting,meetings,members,me}=c;if(!meeting)return card(t('Vue d’ensemble','Overview')).appendChild(el('div',t('Aucune séance disponible.','No session available.'),'empty-state')).parentNode;
+  const renderOverview=async(c,options={})=>{
+    const {group,meeting,me}=c;if(!meeting)return card(t('Vue d’ensemble','Overview')).appendChild(el('div',t('Aucune séance disponible.','No session available.'),'empty-state')).parentNode;
     const section=card(meetingLabel(meeting));
     const grid=el('div',undefined,'metrics small');
     const fields=[
@@ -142,7 +182,14 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     ];
     for(const [l,v] of fields){const m=el('div',undefined,'metric');m.append(el('span',l),el('strong',v));grid.append(m);}section.append(grid);
 
-    const [attendance,beneficiaries]=await Promise.all([app.meetingAttendance(meeting.id).catch(()=>[]),app.meetingBeneficiaries(meeting.id).catch(()=>[])]);
+    const readOpts=options.snapshotOnly?{snapshotOnly:true}:{};
+    const [attendance,beneficiaries,ledger,cashboxes,expenses]=await Promise.all([
+      app.meetingAttendance(meeting.id,readOpts).catch(()=>[]),
+      app.meetingBeneficiaries(meeting.id,readOpts).catch(()=>[]),
+      me.isManager?(options.cycleLedger?Promise.resolve(options.cycleLedger):app.ledger(readOpts).catch(()=>({receipts:[]}))):Promise.resolve({receipts:[]}),
+      me.isManager?app.cashboxReconciliations(readOpts).catch(()=>[]):Promise.resolve([]),
+      me.isManager?app.expenses({meetingId:meeting.id,...readOpts}).catch(()=>[]):Promise.resolve([])
+    ]);
     const present=attendance.filter(x=>['PRESENT','LATE','REPRESENTED'].includes(normalizeStatus(x.data?.attendance))).length;
     const quick=el('div',undefined,'metrics small');
     for(const [n,l] of [[attendance.length,t('Présences renseignées','Attendance recorded')],[present,t('Présents / représentés','Present / represented')],[beneficiaries.length,t('Bénéficiaires déclarés','Declared beneficiaries')]]){
@@ -150,7 +197,6 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     }section.append(quick);
 
     if(me.isManager){
-      const [ledger,cashboxes,expenses]=await Promise.all([app.ledger().catch(()=>({receipts:[]})),app.cashboxReconciliations().catch(()=>[]),app.expenses({meetingId:meeting.id}).catch(()=>[])]);
       const receipts=(ledger.receipts??[]).filter(x=>x.meetingId===meeting.id),latest=cashboxes.filter(x=>x.meetingId===meeting.id).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
       const inflow=receipts.reduce((n,x)=>n+Number(x.netAmount??0),0),outflow=expenses.reduce((n,x)=>n+Number(x.amount??x.data?.amount??0),0);
       const fin=el('div',undefined,'metrics small');
@@ -161,22 +207,49 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
         [latest.snapshot.theoreticalClosing,t('Solde clôture','Closing cash')]
       ]:[[null,t('Solde début','Opening cash')],[inflow,t('Recettes Ledger','Ledger inflows')],[outflow,t('Dépenses enregistrées','Recorded outflows')],[null,t('Solde clôture','Closing cash')]];
       for(const [n,l] of vals){const m=el('div',undefined,'metric');m.append(el('span',l),el('strong',n===null?t('À rapprocher','To reconcile'):money(n)));fin.append(m);}section.append(fin);
+
+      // Lazy collapsible panels so initial #sessions load avoids extra round-trips.
+      const intelDetails=el('details',undefined,'panel session-lazy-details session-intelligence-details');
+      intelDetails.append(el('summary',t('Assistant proactif de séance','Proactive session assistant')));
+      let intelLoaded=false;
+      const loadIntel=async()=>{
+        if(intelLoaded)return;intelLoaded=true;
+        const placeholder=el('div',t('Analyse de séance en cours…','Analyzing session…'),'hint');intelDetails.append(placeholder);
+        try{const proactive=await renderManagerIntelligence(c,{beneficiaries,cashboxes});placeholder.remove();if(proactive)intelDetails.append(proactive);}
+        catch(e){placeholder.remove();showError(e);}
+      };
+      intelDetails.addEventListener('toggle',()=>{if(intelDetails.open)void loadIntel();});
+      section.append(intelDetails);
+
+      const finish=card(t('Fin de séance · rapprocher puis diffuser','End of session · reconcile then distribute'),'panel session-finish-panel');
+      finish.append(el('p',t('Étape 1 : les gestionnaires confrontent uniquement les différences. Étape 2 : après accord, la diffusion aux membres est une action séparée pour éviter une erreur.','Step 1: managers compare differences only. Step 2: after agreement, member distribution is a separate action to prevent mistakes.'),'hint'));
+      const consensusDetails=el('details',undefined,'panel session-lazy-details session-consensus-details');
+      consensusDetails.append(el('summary',t('Confrontation & réserves entre gestionnaires','Manager reconciliation & reserves')));
+      let consensusLoaded=false;
+      const loadConsensus=async()=>{
+        if(consensusLoaded)return;consensusLoaded=true;
+        const placeholder=el('div',t('Chargement des réserves et confrontations…','Loading reserves and reconciliations…'),'hint');consensusDetails.append(placeholder);
+        try{const live=await renderLiveConsensus(c);placeholder.remove();if(live)consensusDetails.append(live);}
+        catch(e){placeholder.remove();showError(e);}
+      };
+      consensusDetails.addEventListener('toggle',()=>{if(consensusDetails.open)void loadConsensus();});
+
+      const finishActions=el('div',undefined,'actions');
+      const reconcile=button(t('1 · Confronter les données entre gestionnaires','1 · Reconcile manager data'),'primary');
+      reconcile.onclick=()=>void(async()=>{
+        consensusDetails.open=true;
+        await loadConsensus();
+        setTimeout(()=>consensusDetails.scrollIntoView({behavior:'smooth',block:'start'}),40);
+        notify(t('Confrontation ouverte : seules les divergences demandent une décision.','Reconciliation opened: only divergences require a decision.'));
+      })();
+      const distribute=button(t('2 · Diffuser aux membres','2 · Distribute to members'),'secondary');
+      distribute.onclick=()=>void(async()=>{try{distribute.disabled=true;const r=await app.distributeMeetingSummary(meeting.id);notify(r.queued?t('Diffusion enregistrée hors ligne. Elle partira à la reconnexion.','Distribution saved offline. It will be sent on reconnection.'):t('Diffusion validée : les membres peuvent actualiser leur situation.','Distribution validated: members can refresh their position.'));}catch(e){showError(e);}finally{distribute.disabled=false;}})();
+      finishActions.append(reconcile,distribute);finish.append(finishActions,consensusDetails);section.append(finish);
     }else if(me.membership?.id){
       const sheet=await app.memberOperationalSheet(me.membership.id).catch(()=>null),r=sheet?.exerciseMatrix?.find(x=>x.meetingId===meeting.id);
       const own=el('div',undefined,'truth-notice');own.textContent=t('Votre situation pour cette séance : ','Your position for this session: ')+(r?money(r.total):t('aucun mouvement connu','no known movement'));section.append(own);
     }
-    if(me.isManager){const proactive=await renderManagerIntelligence(c);if(proactive)section.append(proactive);}
-    if(me.isManager){
-      const finish=card(t('Fin de séance · rapprocher puis diffuser','End of session · reconcile then distribute'),'panel session-finish-panel');
-      finish.append(el('p',t('Étape 1 : les gestionnaires confrontent uniquement les différences. Étape 2 : après accord, la diffusion aux membres est une action séparée pour éviter une erreur.','Step 1: managers compare differences only. Step 2: after agreement, member distribution is a separate action to prevent mistakes.'),'hint'));
-      const finishActions=el('div',undefined,'actions');
-      const reconcile=button(t('1 · Confronter les données entre gestionnaires','1 · Reconcile manager data'),'primary');
-      reconcile.onclick=()=>void(async()=>{await refresh();setTimeout(()=>document.querySelector('.live-consensus-panel')?.scrollIntoView({behavior:'smooth',block:'start'}),40);notify(t('Confrontation ouverte : seules les divergences demandent une décision.','Reconciliation opened: only divergences require a decision.'));})();
-      const distribute=button(t('2 · Diffuser aux membres','2 · Distribute to members'),'secondary');
-      distribute.onclick=()=>void(async()=>{try{distribute.disabled=true;const r=await app.distributeMeetingSummary(meeting.id);notify(r.queued?t('Diffusion enregistrée hors ligne. Elle partira à la reconnexion.','Distribution saved offline. It will be sent on reconnection.'):t('Diffusion validée : les membres peuvent actualiser leur situation.','Distribution validated: members can refresh their position.'));}catch(e){showError(e);}finally{distribute.disabled=false;}})();
-      finishActions.append(reconcile,distribute);finish.append(finishActions);
-      const live=await renderLiveConsensus(c);if(live)finish.append(live);section.append(finish);
-    }section.append(actions());return section;
+    section.append(actions());return section;
   };
 
   const renderSheet=async(c)=>{
@@ -294,7 +367,7 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     for(const w of [...minutes,...actions].filter(x=>String(x.data?.meetingId??'')===meeting.id)){const a=el('article',undefined,'item');a.append(el('strong',w.title),el('p',w.summary??''),el('small',date(w.updatedAt)));list.append(a);}
     if(!list.childElementCount)list.append(el('div',t('Aucun événement métier visible pour cette séance.','No visible business event for this session.'),'empty-state'));section.append(list,el('p',t('Chaque modification financière affiche la séance, le membre, la rubrique, le montant, la date/heure, l’auteur et le motif lorsqu’il existe. L’audit serveur reste l’autorité de preuve.','Each financial change shows the session, member, rubric, amount, date/time, author and reason when available. Server audit remains the evidence authority.'),'hint'));if(openDetail){const b=button(t('Ouvrir la fiche détaillée','Open detailed record'));b.onclick=()=>openDetail('meeting',meeting.id);section.append(b);}return section;
   };
-  const renderTab=async()=>{
+  const renderTab=async(providedContext,options={})=>{
     if(!root)return;
     // Selecting a cumulative data scope must never hijack another tab.
     const generation=++tabRenderGeneration;
@@ -304,20 +377,21 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
       const restored=meetings.find(m=>m.id===lastRealMeetingId)??meetings.find(m=>m.status==='open')??meetings[meetings.length-1];
       if(restored){select.value=restored.id;lastRealMeetingId=restored.id;}
     }
-    const c=await context();if(generation!==tabRenderGeneration)return;
+    const c=providedContext??await context(options);if(generation!==tabRenderGeneration)return;
+    updateSyncBadge(c.group?.id,Boolean(options.snapshotOnly));
     root.replaceChildren();
     if(!c.group){root.append(el('div',t('Sélectionnez un groupe.','Select a group.'),'empty-state'));return;}
     byId('sessionsTabs')?.querySelectorAll('button[data-session-tab]').forEach(x=>x.classList.toggle('active',x.dataset.sessionTab===chosenTab));
     if(chosenTab==='cumulative'){
       try{const rendered=await renderCumulative(c);if(generation===tabRenderGeneration)root.append(rendered);}catch(e){if(generation===tabRenderGeneration)showError(e);}return;
     }
-    const fn={overview:renderOverview,sheet:renderSheet,cumulative:renderCumulative,attendance:renderAttendance,beneficiaries:renderBeneficiaries,recap:renderRecap,debts:renderDebts,schedule:renderSchedule,history:renderHistory}[activeTab]??renderOverview;
+    const fn={overview:(ctx)=>renderOverview(ctx,options),sheet:renderSheet,cumulative:renderCumulative,attendance:renderAttendance,beneficiaries:renderBeneficiaries,recap:renderRecap,debts:renderDebts,schedule:renderSchedule,history:renderHistory}[activeTab]??(ctx=>renderOverview(ctx,options));
     try{
       if(c.meeting&&c.me.isManager){
         const bar=el('div',undefined,'panel session-safety-toolbar');
         const edit=button(t('Saisir / corriger cette séance','Enter / correct this meeting'),'primary');
         edit.onclick=()=>{window.dispatchEvent(new CustomEvent('eco:set-matrix-meeting',{detail:{meetingId:c.meeting.id}}));navigate('operations',{anchor:'twoSheetWorkspace',matrixMeetingId:c.meeting.id,sheetMode:'meeting',force:true});};
-        const reconcile=button(t('Confronter les gestionnaires','Reconcile managers'));reconcile.onclick=()=>{activeTab='overview';byId('sessionsTabs')?.querySelector('[data-session-tab="overview"]')?.click();setTimeout(()=>document.querySelector('.live-consensus-panel')?.scrollIntoView({behavior:'smooth',block:'start'}),50);};
+        const reconcile=button(t('Confronter les gestionnaires','Reconcile managers'));reconcile.onclick=()=>{activeTab='overview';byId('sessionsTabs')?.querySelector('[data-session-tab="overview"]')?.click();setTimeout(()=>{const details=document.querySelector('.session-consensus-details');if(details){details.open=true;details.dispatchEvent(new Event('toggle'));details.scrollIntoView({behavior:'smooth',block:'start'});}},80);};
         const distribute=button(t('Diffuser aux membres','Distribute to members'));distribute.onclick=()=>void(async()=>{try{const x=await app.distributeMeetingSummary(c.meeting.id);notify(x.queued?t('Diffusion mise en file.','Distribution queued.'):t('Diffusion validée.','Distribution validated.'));}catch(e){showError(e);}})();
         const modify=button(c.meeting.status==='closed'?t('Modifier la séance clôturée','Edit closed meeting'):t('Modifier la séance','Edit meeting'));
         modify.onclick=()=>void(async()=>{const location=prompt(t('Lieu / canal :','Location / channel:'),c.meeting.location??'');if(location===null)return;const theme=prompt(t('Thème :','Theme:'),c.meeting.theme??'');if(theme===null)return;const dressCode=prompt(t('Tenue / consigne :','Dress code / instruction:'),c.meeting.dressCode??'');if(dressCode===null)return;try{await app.updateMeetingContext(c.meeting.id,{location,theme,dressCode});notify(c.meeting.status==='closed'?t('Séance clôturée corrigée : les responsables sont signalés.','Closed meeting corrected: managers were alerted.'):t('Séance modifiée.','Meeting updated.'));if(reloadMeetings)await reloadMeetings();await refresh();}catch(e){showError(e);}})();
@@ -329,7 +403,15 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     }catch(e){showError(e);root.append(el('div',t('Cette section n’a pas pu être chargée. Les autres modules restent disponibles.','This section could not be loaded. Other modules remain available.'),'empty-state'));}
   };
 
-  const refresh=async()=>{await ensurePicker();await renderTimeline();await renderTab();};
+  const refresh=async(options={})=>{
+    const c=await context(options);
+    ensurePicker(c);
+    // Align c.meeting / c.cumulative after ensurePicker selects default meeting when select.value was empty.
+    const wanted=select?.value;
+    const synced={...c,cumulative:wanted==='__cumulative__',meeting:wanted==='__cumulative__'?null:(c.meetings.find(x=>x.id===wanted)??c.meeting)};
+    renderTimeline(synced);
+    await renderTab(synced,options);
+  };
 
   byId('sessionsTabs')?.querySelectorAll('button[data-session-tab]').forEach(b=>b.addEventListener('click',()=>{activeTab=b.dataset.sessionTab||'overview';byId('sessionsTabs').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));void renderTab();}));
   select?.addEventListener('change',()=>{if(select.value==='__cumulative__')activeTab='cumulative';else{lastRealMeetingId=select.value;if(activeTab==='cumulative')activeTab='overview';}void refresh();});

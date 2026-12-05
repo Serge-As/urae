@@ -1,6 +1,7 @@
 // A new cache identity is mandatory, even for a patch-level app release.
-const CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque-r2';
-const PREVIOUS_CACHE = 'eco-system-v15245-fiscalibre-host-20261102';
+const CACHE = 'eco-system-v15245-seances-inspecteur-20261205';
+const PREVIOUS_CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque-r2';
+const PRIOR_FISCALIBRE_CACHE = 'eco-system-v15245-fiscalibre-host-20261102';
 const PRIOR_COQUE_PREVIEW_CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque';
 const PRIOR_RUBRIC_PREVIEW_CACHE = 'eco-system-v15245-canopee-rubriques-20261124';
 const PRIOR_AUDIT_CACHE = 'eco-system-v15244-audit-cockpit-20261101';
@@ -36,14 +37,28 @@ const LEGACY_RECOVERY_CACHE = 'eco-system-v15210-offline-conflicts-loans-2026100
 // installed predecessor as well as the prior source line and legacy recovery.
 const INSTALLED_RECOVERY_CACHE = 'eco-system-v15211-field-recovery-20261005';
 const RELEASE_READY = '/__eco_release_ready__';
+const INSTALL_MANIFEST = '/__eco_install_manifest__';
+const VOICE_CACHE = 'eco-voice-fr022-v1';
+const PROTECTED_CACHES = new Set([
+  CACHE, PREVIOUS_CACHE, PRIOR_FISCALIBRE_CACHE, PRIOR_COQUE_PREVIEW_CACHE, PRIOR_RUBRIC_PREVIEW_CACHE, PRIOR_AUDIT_CACHE,
+  PRIOR_CANOPEE_CACHE, PRIOR_PROGRAMME_CACHE, PRIOR_DOCUMENT_CACHE, PRIOR_COMMON_CACHE, PRIOR_REVIEW_CACHE,
+  PRIOR_PRODUCTIVE_CACHE, PRIOR_FINANCIAL_CACHE, PRIOR_TEMPORAL_PILOTS_CACHE, PRIOR_BUSINESS_CACHE,
+  PRIOR_GROUPS_CACHE, PRIOR_CARE_CACHE, PRIOR_NOTIFICATION_CACHE, PRIOR_PERSONAL_COMMERCE_CACHE,
+  PRIOR_COMMERCIAL_CACHE, PRIOR_ASSISTANT_CACHE, PRIOR_PERSONAL_COCKPIT_CACHE, PRIOR_RESOURCE_CACHE,
+  PRIOR_REHEARSAL_CACHE, PRIOR_STABLE_NAVIGATION_CACHE, PRIOR_NAVIGATION_RELEASE_CACHE,
+  PRIOR_NAVIGATION_CACHE, PRIOR_WORKSPACE_CACHE, PRIOR_COCKPIT_CACHE, PRIOR_REDESIGN_CACHE,
+  PRIOR_CONVERGENCE_CACHE, PRIOR_SOURCE_RECOVERY_CACHE, LEGACY_RECOVERY_CACHE, INSTALLED_RECOVERY_CACHE,
+  VOICE_CACHE
+]);
 
 // Authentication, navigation and canonical application owners must be complete
 // before this worker may install. Optional business/community panels can fail
 // independently without replacing an already-working release.
 const ESSENTIAL_SHELL = [
   '/', '/index.html', '/styles.css?v=15245', '/canopee.css?v=15245', '/manifest.webmanifest',
+  '/src/startup-guard.js?v=15245', '/src/nomodule-fallback.js?v=15245',
   '/src/ui-modes.js?v=15245', '/src/field-hardening.js?v=15245', '/src/main.js?v=15245', '/src/i18n.js', '/src/runtime-i18n.js',
-  '/src/resilience-ui.js', '/src/group-home-ui.js', '/src/sessions-ui.js',
+  '/src/resilience-ui.js', '/src/accessible-confirm.js', '/src/cell-inspector-ui.js', '/src/mobile-keyboard-dock.js', '/src/group-home-ui.js', '/src/sessions-ui.js',
   '/src/detail-ui.js', '/src/member-control-ui.js', '/src/loan-simulation-ui.js', '/src/business-studio-ui.js', '/src/core-economic-learning-ui.js',
   '/packages/application/src/index.js', '/packages/contracts/src/index.js',
   '/packages/domain/src/index.js', '/packages/offline/src/index.js',
@@ -71,7 +86,9 @@ const OPTIONAL_SHELL = [
   '/src/starter-kit-ui.js',
   '/src/group-learning-registry-ui.js',
   '/src/role-directory-talent-ui.js', '/src/geolocation.js',
+  '/src/onboarding-media-store.js', '/src/register-capture-ui.js', '/src/voice-onboarding-ui.js', '/src/group-onboarding-intake.js',
   '/packages/rubrics/src/launch-config.js', '/packages/rubrics/src/index.js',
+  '/packages/imports/src/index.js', '/packages/voice-commands/src/index.js',
   '/packages/completion/src/index.js', '/packages/module-registry/src/index.js',
   '/packages/module-registry/src/service-capabilities.js'
 ];
@@ -82,6 +99,38 @@ const GENERATED_IMPORT_CLOSURE = [];
 const GENERATED_ASSET_HASHES = {};
 const APP_SHELL = [...ESSENTIAL_SHELL, ...OPTIONAL_SHELL, ...GENERATED_IMPORT_CLOSURE];
 const SHELL_PATHS = new Set(APP_SHELL.map(path=>new URL(path,self.location.origin).pathname));
+
+const computeSha256Hex = async bytes => {
+  if (!self.crypto?.subtle) return '';
+  const digest = await self.crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
+};
+
+const isQuotaExceededError = error =>
+  Boolean(error && (error.name === 'QuotaExceededError' || /quota/i.test(String(error.message || error))));
+
+const pruneObsoleteCachesForQuota = async () => {
+  const names = await caches.keys();
+  let deletedAny = false;
+  for (const name of names) {
+    // Only delete obsolete Eco caches never referenced as active, previous,
+    // recovery predecessor, voice cache, or third-party app caches.
+    if (name.startsWith('eco-system-') && !PROTECTED_CACHES.has(name)) {
+      try { if (await caches.delete(name)) deletedAny = true; } catch (_) {}
+    }
+  }
+  return deletedAny;
+};
+
+const safeCachePut = async (cache, key, response) => {
+  try {
+    await cache.put(key, response.clone());
+  } catch (error) {
+    if (!isQuotaExceededError(error)) throw error;
+    await pruneObsoleteCachesForQuota();
+    await cache.put(key, response);
+  }
+};
 
 const fetchReleaseAsset = async path => {
   const abort=typeof AbortController==='function'?new AbortController():null;
@@ -100,11 +149,9 @@ const fetchReleaseAsset = async path => {
   if(jsAsset&&response.url&&new URL(response.url).pathname!==assetPath)throw new Error('RELEASE_ASSET_REDIRECT:'+path);
   // Consume a clone now so an incomplete/aborted body cannot masquerade as cached.
   const bytes=await response.clone().arrayBuffer(),expected=GENERATED_ASSET_HASHES[assetPath];
-  if(expected&&self.crypto?.subtle){
-    const digest=await self.crypto.subtle.digest('SHA-256',bytes),hash=[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
-    if(hash!==expected)throw new Error('RELEASE_ASSET_INTEGRITY:'+path);
-  }
-  return response;
+  const hash=await computeSha256Hex(bytes);
+  if(expected&&hash&&hash!==expected)throw new Error('RELEASE_ASSET_INTEGRITY:'+path);
+  return { response, hash };
   })();
   // Bound the WHOLE body, not just response headers. A 2G download needs a
   // longer window; abandoning a candidate never touches the installed release.
@@ -112,31 +159,88 @@ const fetchReleaseAsset = async path => {
   }finally{if(timer)clearTimeout(timer);}
 };
 
+const readInstallManifest = async cache => {
+  try {
+    const existing = await cache.match(INSTALL_MANIFEST);
+    if (!existing) return {};
+    const parsed = await existing.json();
+    return parsed && parsed.cache === CACHE && parsed.entries && typeof parsed.entries === 'object' ? parsed.entries : {};
+  } catch (_) {
+    return {};
+  }
+};
+
+const verifiedCachedAsset = async (cache, path, manifestEntries) => {
+  try {
+    const cached = await cache.match(path);
+    if (!cached) return false;
+    const assetPath = new URL(path, self.location.origin).pathname;
+    const expected = GENERATED_ASSET_HASHES[assetPath] || manifestEntries[path] || '';
+    if (!expected) return true;
+    const bytes = await cached.clone().arrayBuffer();
+    const actual = await computeSha256Hex(bytes);
+    return !actual || actual === expected;
+  } catch (_) {
+    return false;
+  }
+};
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     // A fresh cache identity is essential: never partially overwrite the
     // cache currently controlling users on an unreliable 2G connection.
     const cache = await caches.open(CACHE);
+    const manifestEntries = await readInstallManifest(cache);
     try {
     // main.js statically imports several modules historically labelled optional.
     // A release is therefore coherent only after the whole declared shell is
-    // fetched and stored. Download in bounded parallel batches for slow links.
+    // fetched and stored. Download in bounded parallel batches for slow links,
+    // skipping already-verified cached entries on resumed installs.
+    const hasManifestHistory = Object.keys(manifestEntries).length > 0;
     for (let offset=0; offset<APP_SHELL.length; offset+=6) {
-      const batch=APP_SHELL.slice(offset,offset+6);
-      const fetched=await Promise.all(batch.map(async path=>[path,await fetchReleaseAsset(path)]));
-      for(const [path,response] of fetched)await cache.put(path,response.clone());
+      const batch = APP_SHELL.slice(offset, offset + 6);
+      const fetched=await Promise.all(batch.map(async path=>{
+        if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return null;
+        return [path, await fetchReleaseAsset(path)];
+      }));
+      let batchWrote = false;
+      for(const entry of fetched){
+        if(!entry)continue;
+        const [path, downloaded] = entry;
+        await safeCachePut(cache, path, downloaded.response);
+        if (downloaded.hash) manifestEntries[path] = downloaded.hash;
+        else if (!manifestEntries[path]) manifestEntries[path] = 'cached';
+        batchWrote = true;
+      }
+      if (batchWrote) {
+        await safeCachePut(cache, INSTALL_MANIFEST, new Response(JSON.stringify({cache:CACHE,entries:manifestEntries}), {
+          headers:{'content-type':'application/json; charset=utf-8'}
+        }));
+      }
     }
     // Written strictly last: activation is forbidden for a partial shell.
-    await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:APP_SHELL.length}), {
-      headers:{'content-type':'application/json; charset=utf-8'}
-    }));
+    try {
+      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:APP_SHELL.length}), {
+        headers:{'content-type':'application/json; charset=utf-8'}
+      }));
+    } catch (readyErr) {
+      if (!isQuotaExceededError(readyErr)) throw readyErr;
+      await pruneObsoleteCachesForQuota();
+      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:APP_SHELL.length}), {
+        headers:{'content-type':'application/json; charset=utf-8'}
+      }));
+    }
     // Activation follows the completed cache marker; the page controllerchange
     // handler must never reload an editing session or discard its Outbox.
     await self.skipWaiting();
     } catch (error) {
-      // Roll back an incomplete candidate ONLY. Never delete the previous
-      // release cache, IndexedDB, Outbox, drafts, or any canonical financial data.
-      await caches.delete(CACHE);
+      // Fatal integrity/MIME/missing errors or zero progress roll back the
+      // incomplete candidate completely. Transient timeouts/offline drops keep
+      // verified cached files (without RELEASE_READY) so the next install resumes.
+      const msg = String(error && error.message ? error.message : error);
+      if (/^RELEASE_ASSET_(?:INTEGRITY|MIME|REDIRECT|MISSING):/.test(msg) || !Object.keys(manifestEntries).length) {
+        await caches.delete(CACHE);
+      }
       throw error;
     }
   })());
@@ -151,7 +255,7 @@ self.addEventListener('activate', event => {
     // Keep one known previous coherent release for operator rollback/recovery.
     // Never delete the immediately previous cache during the same activation.
     for (const name of names) {
-      if (name.startsWith('eco-system-') && name !== CACHE && name !== PREVIOUS_CACHE && name !== PRIOR_COQUE_PREVIEW_CACHE && name !== PRIOR_RUBRIC_PREVIEW_CACHE && name !== PRIOR_AUDIT_CACHE && name !== PRIOR_CANOPEE_CACHE && name !== PRIOR_PROGRAMME_CACHE && name !== PRIOR_DOCUMENT_CACHE && name !== PRIOR_COMMON_CACHE && name !== PRIOR_REVIEW_CACHE && name !== PRIOR_PRODUCTIVE_CACHE && name !== PRIOR_FINANCIAL_CACHE && name !== PRIOR_TEMPORAL_PILOTS_CACHE && name !== PRIOR_BUSINESS_CACHE && name !== PRIOR_GROUPS_CACHE && name !== PRIOR_CARE_CACHE && name !== PRIOR_NOTIFICATION_CACHE && name !== PRIOR_PERSONAL_COMMERCE_CACHE && name !== PRIOR_COMMERCIAL_CACHE && name !== PRIOR_ASSISTANT_CACHE && name !== PRIOR_PERSONAL_COCKPIT_CACHE && name !== PRIOR_RESOURCE_CACHE && name !== PRIOR_REHEARSAL_CACHE && name !== PRIOR_STABLE_NAVIGATION_CACHE && name !== PRIOR_NAVIGATION_RELEASE_CACHE && name !== PRIOR_NAVIGATION_CACHE && name !== PRIOR_WORKSPACE_CACHE && name !== PRIOR_REDESIGN_CACHE && name !== PRIOR_COCKPIT_CACHE && name !== LEGACY_RECOVERY_CACHE && name !== INSTALLED_RECOVERY_CACHE && name !== PRIOR_SOURCE_RECOVERY_CACHE && name !== PRIOR_CONVERGENCE_CACHE) {
+      if (name.startsWith('eco-system-') && name !== CACHE && name !== PREVIOUS_CACHE && name !== PRIOR_FISCALIBRE_CACHE && name !== PRIOR_COQUE_PREVIEW_CACHE && name !== PRIOR_RUBRIC_PREVIEW_CACHE && name !== PRIOR_AUDIT_CACHE && name !== PRIOR_CANOPEE_CACHE && name !== PRIOR_PROGRAMME_CACHE && name !== PRIOR_DOCUMENT_CACHE && name !== PRIOR_COMMON_CACHE && name !== PRIOR_REVIEW_CACHE && name !== PRIOR_PRODUCTIVE_CACHE && name !== PRIOR_FINANCIAL_CACHE && name !== PRIOR_TEMPORAL_PILOTS_CACHE && name !== PRIOR_BUSINESS_CACHE && name !== PRIOR_GROUPS_CACHE && name !== PRIOR_CARE_CACHE && name !== PRIOR_NOTIFICATION_CACHE && name !== PRIOR_PERSONAL_COMMERCE_CACHE && name !== PRIOR_COMMERCIAL_CACHE && name !== PRIOR_ASSISTANT_CACHE && name !== PRIOR_PERSONAL_COCKPIT_CACHE && name !== PRIOR_RESOURCE_CACHE && name !== PRIOR_REHEARSAL_CACHE && name !== PRIOR_STABLE_NAVIGATION_CACHE && name !== PRIOR_NAVIGATION_RELEASE_CACHE && name !== PRIOR_NAVIGATION_CACHE && name !== PRIOR_WORKSPACE_CACHE && name !== PRIOR_REDESIGN_CACHE && name !== PRIOR_COCKPIT_CACHE && name !== LEGACY_RECOVERY_CACHE && name !== INSTALLED_RECOVERY_CACHE && name !== PRIOR_SOURCE_RECOVERY_CACHE && name !== PRIOR_CONVERGENCE_CACHE) {
         try { await caches.delete(name); } catch (_) {}
       }
     }
@@ -168,8 +272,43 @@ const cachedShell = async request => {
 };
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (event.request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share-intake') {
+    event.respondWith((async () => {
+      try {
+        const form = await event.request.formData();
+        const title = String(form.get('title') || '');
+        const text = String(form.get('text') || '');
+        const sharedUrl = String(form.get('url') || '');
+        const files = [];
+        for (const entry of form.getAll('media')) {
+          if (entry && typeof entry.arrayBuffer === 'function' && entry.size > 0 && entry.size <= 15 * 1024 * 1024) {
+            const bytes = new Uint8Array(await entry.arrayBuffer());
+            let bin = '';
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            files.push({ name: entry.name || 'capture', type: entry.type || 'application/octet-stream', base64: btoa(bin) });
+          }
+        }
+        const cache = await caches.open('eco-share-intake-v1');
+        await cache.put('/__eco_pending_share_intake__', new Response(JSON.stringify({ title, text, url: sharedUrl, files, receivedAt: new Date().toISOString() }), {
+          headers: { 'content-type': 'application/json; charset=utf-8' }
+        }));
+      } catch (_) {}
+      return Response.redirect('/?ecoShareIntake=1', 303);
+    })());
+    return;
+  }
+  if (event.request.method === 'GET' && url.origin === self.location.origin && url.pathname === '/__eco_pending_share_intake__') {
+    event.respondWith((async () => {
+      const cache = await caches.open('eco-share-intake-v1');
+      const match = await cache.match('/__eco_pending_share_intake__');
+      if (!match) return new Response('null', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+      await cache.delete('/__eco_pending_share_intake__');
+      return match;
+    })());
+    return;
+  }
+  if (event.request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
 
   // Fiscalibre is served behind its own access gate; never replace it with the Eco shell or cache private pages.
@@ -182,12 +321,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // API reads are handled by the application snapshot layer. Do not synthesize
-  // stale API responses in the Service Worker.
-  if (url.pathname.startsWith('/api/') || url.pathname === '/health') {
-    event.respondWith(fetch(event.request));
-    return;
-  }
+  // API reads are handled by the application snapshot layer.
+  if (url.pathname.startsWith('/api/') || url.pathname === '/health') { event.respondWith(fetch(event.request)); return; }
 
   // The coherent installed shell is the navigation source of truth. Returning
   // it immediately makes F5/reload deterministic while fully offline instead of
@@ -230,6 +365,16 @@ self.addEventListener('fetch', event => {
 
     try { return await fetch(event.request, { cache:'no-store' }); }
     catch (_) { return new Response('Offline', {status:503,headers:{'content-type':'text/plain; charset=utf-8'}}); }
+  })());
+});
+
+self.addEventListener('message',event=>{
+  if(event.data?.type!=='CLAIM_CLIENTS')return;
+  event.waitUntil((async()=>{
+    try{
+      const cache=await caches.open(CACHE);
+      if(await cache.match(RELEASE_READY))await self.clients.claim();
+    }catch(_){}
   })());
 });
 

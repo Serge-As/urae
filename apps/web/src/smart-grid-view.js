@@ -86,6 +86,60 @@ export function markRubricHeader(header, mark, tx) {
   header.append(caption);
 }
 
+export function connectSheetNavigation(wrap, table, toolbar, _tx, fitted) {
+  if (!wrap || !table) return;
+  if (!fitted) {
+    wrap.addEventListener('focusin', event => {
+      const input = event.target?.closest?.('.cell-target-input');
+      if (!input) return;
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : cb => setTimeout(cb, 0);
+      raf(() => {
+        if (typeof document !== 'undefined' && document.activeElement !== input) return;
+        const cell = input.closest('td');
+        const row = cell?.parentElement;
+        if (!cell || !row) return;
+        const identity = row.querySelector('th:last-of-type');
+        const total = row.querySelector('.table-row-total');
+        const left = identity ? identity.getBoundingClientRect().right : wrap.getBoundingClientRect().left;
+        const right = total && typeof getComputedStyle === 'function' && getComputedStyle(total).position === 'sticky'
+          ? total.getBoundingClientRect().left
+          : wrap.getBoundingClientRect().right;
+        const rect = cell.getBoundingClientRect();
+        const target = rect.width <= right - left ? rect : input.getBoundingClientRect();
+        if (target.left < left) wrap.scrollLeft += target.left - left;
+        else if (target.right > right) wrap.scrollLeft += target.right - right;
+      });
+    });
+  }
+  const pager = toolbar?.querySelector?.('.eco-smartgrid-navigation');
+  if (pager) {
+    const [previous, next] = pager.querySelectorAll('button');
+    let start = null;
+    wrap.addEventListener('touchstart', event => {
+      start = null;
+      if (wrap.querySelector('.cell-target-input:focus') || event.touches.length !== 1 || event.target?.closest?.('input,button,select,a,textarea')) return;
+      const touch = event.touches[0];
+      start = {
+        x: touch.clientX,
+        y: touch.clientY,
+        left: wrap.scrollLeft < 2,
+        right: wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft < 2
+      };
+    }, { passive: true });
+    wrap.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+    wrap.addEventListener('touchend', event => {
+      const origin = start;
+      start = null;
+      if (!origin || event.touches.length || event.changedTouches.length !== 1) return;
+      const dx = event.changedTouches[0].clientX - origin.x;
+      const dy = event.changedTouches[0].clientY - origin.y;
+      if (Math.abs(dx) < 55 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+      const control = dx < 0 && origin.right ? next : dx > 0 && origin.left ? previous : null;
+      if (control && !control.disabled) control.click();
+    }, { passive: true });
+  }
+}
+
 export function addFamilyJump(wrap, table, toolbar, tx) {
   const headers = [...table.querySelectorAll('thead th[data-rubric-family]')];
   const firstByFamily = new Map();
@@ -96,10 +150,14 @@ export function addFamilyJump(wrap, table, toolbar, tx) {
   select.setAttribute('aria-label', prompt);
   select.className = 'rubric-family-jump';
   select.add(new Option(prompt, ''));
-  for (const family of firstByFamily.keys()) select.add(new Option(tx(...familyLabels[family]), family));
+  for (const family of firstByFamily.keys()) select.add(new Option(tx(...(familyLabels[family] ?? familyLabels.other)), family));
   select.onchange = () => {
     const header = firstByFamily.get(select.value);
-    if (header) wrap.scrollLeft += header.getBoundingClientRect().left - headers[0].previousElementSibling.getBoundingClientRect().right;
+    if (header) {
+      const anchor = headers[0]?.previousElementSibling;
+      const leftEdge = anchor ? anchor.getBoundingClientRect().right : wrap.getBoundingClientRect().left;
+      wrap.scrollLeft += header.getBoundingClientRect().left - leftEdge;
+    }
     select.value = '';
   };
   toolbar.append(select);

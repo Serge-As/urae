@@ -89,7 +89,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-canopee-rubriques-20261124-coque-r2';
+const RELEASE_PWA_CACHE='eco-system-v15245-seances-inspecteur-20261205';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();
@@ -276,7 +276,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       // Deliver the committed value before any optional notification work.
       if(receipt.meetingId&&receipt.rubricId){
         const cell=await financialCellState(groupId,receipt.meetingId,receipt.membershipId,receipt.rubricId);
-        await publishLive(groupId,'MEETING_UPDATE','financial-cell-managers:'+entry.id,{meetingId:receipt.meetingId,kind:'FINANCIAL_CELL',operationType:'CASH_CONTRIBUTION',membershipId:receipt.membershipId,rubricId:receipt.rubricId,previousAmount:cell.current-receipt.amount.amount,newAmount:cell.current,cellVersion:cell.cellVersion,meetingClosed:Boolean(closed),actorId:entry.createdBy,actorName:entryActor});
+        await publishLive(groupId,'MEETING_UPDATE','financial-cell-managers:'+entry.id,{meetingId:receipt.meetingId,kind:'FINANCIAL_CELL',operationType:'CASH_CONTRIBUTION',membershipId:receipt.membershipId,rubricId:receipt.rubricId,previousAmount:cell.current-receipt.amount.amount,newAmount:cell.current,cellVersion:cell.cellVersion,isFirstEntry:cell.cellVersion<=1&&(cell.current-receipt.amount.amount)===0,meetingClosed:Boolean(closed),actorId:entry.createdBy,actorName:entryActor});
       }
       const noticeCell=receipt.meetingId&&receipt.rubricId?await financialCellState(groupId,receipt.meetingId,receipt.membershipId,receipt.rubricId):undefined;
       const positions=await ledger.receiptPositions(ctx.tenantId,groupId);
@@ -359,7 +359,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       const [entry,meeting,targetMember]=await Promise.all([repo.getLedgerEntry(ctx.tenantId,groupId,entryId),repo.getMeeting(ctx.tenantId,groupId,meetingId),repo.getMembership(ctx.tenantId,groupId,membershipId)]);
       if(!entry||!meeting||!targetMember)throw Error('CORRECTION_PROJECTION_SOURCE_MISSING');
       const correctionActor=await actorLabelFor(record.createdBy).catch(()=>record.createdBy);
-      await publishLive(groupId,'MEETING_UPDATE','financial-cell-managers:'+entry.id,{meetingId,kind:'FINANCIAL_CELL_CORRECTION',operationType:'FINANCIAL_CELL_CORRECTION',membershipId,rubricId,previousAmount,newAmount,cellVersion:d.cellVersion===undefined?0:Number(d.cellVersion),meetingClosed:meeting.status==='closed',actorId:record.createdBy,actorName:correctionActor});
+      await publishLive(groupId,'MEETING_UPDATE','financial-cell-managers:'+entry.id,{meetingId,kind:'FINANCIAL_CELL_CORRECTION',operationType:'FINANCIAL_CELL_CORRECTION',membershipId,rubricId,previousAmount,newAmount,cellVersion:d.cellVersion===undefined?0:Number(d.cellVersion),isFirstEntry:Number(d.cellVersion??0)===1&&previousAmount===0,reason,meetingClosed:meeting.status==='closed',actorId:record.createdBy,actorName:correctionActor});
       const positions=await ledger.receiptPositions(ctx.tenantId,groupId),newSituation=positions.filter(x=>x.membershipId===membershipId).reduce((n,x)=>n+x.netAmount,0),previousSituation=newSituation-(newAmount-previousAmount);
       const notice=await memberControl.create({groupId,membershipId,entry,operationType:'FINANCIAL_CELL_CORRECTION',amount:newAmount,currency:'XAF',rubricId,meetingId,previousSituation,newSituation,previousAmount,newAmount,correctionReason:reason,selfBenefit:targetMember.userId===record.createdBy,requiresIndependentReview:false,cellVersion:d.cellVersion===undefined?undefined:Number(d.cellVersion),serverReceivedAt:record.createdAt});
       const grouped=await groupNotice(groupId,notice,operationId);
@@ -2236,7 +2236,15 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const explanation=await financialExplanationRoute(request,url,{repo,ledger,completion,ctx,requireGroup,resolveLoanPolicy:resolveLoanPolicyForOperation});
     if(explanation!==undefined)return json(explanation,200,cors);
     const ledgerRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger$/);
-    if(ledgerRoute&&request.method==='GET') return json({summary:await ledger.summary(ctx.tenantId,ledgerRoute[1]!),entries:await repo.listLedgerEntries(ctx.tenantId,ledgerRoute[1]!),receipts:await ledger.receiptPositions(ctx.tenantId,ledgerRoute[1]!),cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,ledgerRoute[1]!)},200,cors);
+    if(ledgerRoute&&request.method==='GET'){
+      const gid=ledgerRoute[1]!;
+      const [summary,entries,receipts]=await Promise.all([
+        ledger.summary(ctx.tenantId,gid),
+        repo.listLedgerEntries(ctx.tenantId,gid),
+        ledger.receiptPositions(ctx.tenantId,gid)
+      ]);
+      return json({summary,entries,receipts,cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,gid)},200,cors);
+    }
     const reverseRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger\/([^/]+)\/reverse$/);
     if(reverseRoute&&request.method==='POST'){
       const groupId=reverseRoute[1]!,entryId=decodeURIComponent(reverseRoute[2]!),body=await readJson<Record<string,unknown>>(request),reason=String(body.reason??'').trim();
@@ -3807,6 +3815,14 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
 };
 
 export const handleRequest=createApiHandler(defaultRepo);
+export const withProgressiveHsts=(request:Request,response:Response):Response=>{
+  try{
+    if(new URL(request.url).protocol!=='https:'||response.status===101||response.headers.has('strict-transport-security'))return response;
+    const headers=new Headers(response.headers);
+    headers.set('strict-transport-security','max-age=86400');
+    return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+  }catch{return response;}
+};
 export interface AssetsFetcherLike { fetch(request: Request): Promise<Response> }
 export interface WorkerEnv { AUTH_LIVE_SIGNING_SECRET?:string; RELEASE_COMMIT_SHA?: string; DB?: D1DatabaseLike; ASSETS?: AssetsFetcherLike; ARTIFACTS?: ArtifactStoreLike; AI?: WorkersAILike; GROUP_LIVE_HUB?: DurableObjectNamespaceLike; PREMIUM_LIVE_LEDGER?: string; DATA_USE_PROFILE?: string; COLLECTIVE_LEARNING_PEPPER?: string; IDENTITY_MATCH_PEPPER?: string; FOUNDER_TEAM_ACTORS?: string }
 export default {async fetch(request:Request,env:WorkerEnv={}){
@@ -3822,16 +3838,16 @@ export default {async fetch(request:Request,env:WorkerEnv={}){
     // Emscripten bindings execute only in this optional ASR worker; the page
     // and all other assets retain the existing strict document policy.
     if(asset.ok&&url.pathname==='/vendor/voice/worker.js'){
-      if(!asset.headers.get('content-type')?.includes('javascript'))return new Response('Local voice worker unavailable',{status:503,headers:{'content-type':'text/plain; charset=utf-8','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; frame-ancestors 'none'"}});
+      if(!asset.headers.get('content-type')?.includes('javascript'))return withProgressiveHsts(request,new Response('Local voice worker unavailable',{status:503,headers:{'content-type':'text/plain; charset=utf-8','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; frame-ancestors 'none'"}}));
       const headers=new Headers(asset.headers);
       headers.set('content-security-policy',"default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; worker-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-      return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
+      return withProgressiveHsts(request,new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers}));
     }
-    if(asset.status!==404 || url.pathname==='/' || url.pathname==='/index.html') return asset;
+    if(asset.status!==404 || url.pathname==='/' || url.pathname==='/index.html') return withProgressiveHsts(request,asset);
   }
   if(!env.DB){
-    if(request.method==='GET' && ['/health','/api/v1/product/capabilities','/api/v1/kernel','/api/v1/discovery/groups'].includes(url.pathname))return handleRequest(request);
-    return json({error:'PERSISTENT_STORAGE_REQUIRED'},503);
+    if(request.method==='GET' && ['/health','/api/v1/product/capabilities','/api/v1/kernel','/api/v1/discovery/groups'].includes(url.pathname))return withProgressiveHsts(request,await handleRequest(request));
+    return withProgressiveHsts(request,json({error:'PERSISTENT_STORAGE_REQUIRED'},503));
   }
   const repository=new D1PlatformRepository(env.DB);
   const founderLearning=env.COLLECTIVE_LEARNING_PEPPER?new FounderLearningStore(env.DB,env.COLLECTIVE_LEARNING_PEPPER):undefined;
@@ -3846,12 +3862,13 @@ export default {async fetch(request:Request,env:WorkerEnv={}){
   const ecoPulse=new EcoPulseService(env.DB);
   const pairingKernel=new PlatformKernel();
   const groupPairing=new GroupPairingService(env.DB,repository,pairingKernel);
-  return authenticatedApi(repository,env.DB,async authenticatedRequest=>{
+  const apiResponse=await authenticatedApi(repository,env.DB,async authenticatedRequest=>{
     if(url.pathname==='/api/v1/diagnostics/rehearsal')return env.GROUP_LIVE_HUB?forwardEngineRehearsal(env.GROUP_LIVE_HUB,authenticatedRequest):json({error:'REHEARSAL_HOST_UNAVAILABLE'},503);
     const h=authenticatedRequest.headers;
     pairingKernel.context.set({actorId:h.get('x-actor-id')??'unknown',tenantId:h.get('x-tenant-id')??'unknown',activeGroupId:h.get('x-active-group-id')||undefined,groupRoles:(h.get('x-group-roles')??'').split(',').filter(Boolean),mandateIds:[],mandateGrants:[],deviceId:h.get('x-device-id')??'device_web',sessionId:h.get('x-session-id')??'server-authenticated',locale:h.get('accept-language')?.toLowerCase().startsWith('en')?'en':'fr',timezone:h.get('x-timezone')??'Africa/Douala',connectivity:'online',requestId:h.get('x-request-id')??crypto.randomUUID()});
     return createApiHandler(repository,{artifacts:env.ARTIFACTS,documentAI:env.AI,liveNamespace:env.GROUP_LIVE_HUB,premiumLive:env.PREMIUM_LIVE_LEDGER==='true',referralBudgets:new D1ReferralBudgetStore(env.DB!),founderLearning,founderControl,communityRealtime,founderTeamActors,commercialPreferences,groupPairing,interestCommunities,ecoPulse,identityProof,dataUseDefaultMode,governanceSecret:env.COLLECTIVE_LEARNING_PEPPER??env.IDENTITY_MATCH_PEPPER,releaseCommitSha:env.RELEASE_COMMIT_SHA})(authenticatedRequest);
   },env.AUTH_LIVE_SIGNING_SECRET??env.COLLECTIVE_LEARNING_PEPPER??env.IDENTITY_MATCH_PEPPER)(request);
+  return withProgressiveHsts(request,apiResponse);
 },
 async scheduled(controller:{scheduledTime?:number},env:WorkerEnv,executionCtx?:{waitUntil?(promise:Promise<unknown>):void}){
   if(!env.DB)return;
