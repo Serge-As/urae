@@ -1,9 +1,8 @@
-import type {Id,Membership} from '../../contracts/src/index.js';
+import { hasManagerRole, type Id, type Membership } from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
 
-const MANAGER_ROLES=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
 const now=()=>new Date().toISOString();
 const digest=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -31,7 +30,7 @@ export class MemberEnvelopeService{
   private async access(groupId:Id){
     const c=this.ctx(),g=await this.repo.getGroup(c.tenantId,groupId);if(!g)throw Error('GROUP_NOT_FOUND');
     const membership=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active');
-    const manager=g.createdBy===c.actorId||Boolean(membership?.roles.some(r=>MANAGER_ROLES.has(r)));
+    const manager=g.createdBy===c.actorId||hasManagerRole(membership?.roles);
     if(!manager&&!membership)throw Error('FORBIDDEN_SCOPE');
     return{group:g,membership,manager};
   }
@@ -46,11 +45,13 @@ export class MemberEnvelopeService{
    * It is not a second accounting engine and it never writes financial data. */
   async canonicalCells(groupId:Id,scope?:{membershipId:Id;meetingId?:Id}){
     const c=this.ctx(),access=await this.access(groupId);
-    let [positions,revisions,events,expenses,corrections,meetings]=await Promise.all([
+    let [positions,revisions,events,expenses,corrections,meetings,memberships]=await Promise.all([
       this.ledger.receiptPositions(c.tenantId,groupId),this.repo.listFinancialCellRevisions(c.tenantId,groupId),
       this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.SHEET_EVENT',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.EXPENSE',groupId),this.repo.listWorkspaceRecords(c.tenantId,'FINANCE.CORRECTION_OUTBOX',groupId),
-      this.repo.listMeetings(c.tenantId,groupId)
+      this.repo.listMeetings(c.tenantId,groupId),this.repo.listMemberships(c.tenantId,groupId)
     ]);
+    const managerUserIds=new Set<string>([access.group.createdBy,...memberships.filter(m=>m.status==='active'&&hasManagerRole(m.roles)).map(m=>m.userId)]);
+    const activeManagerCount=managerUserIds.size;
     const meetingsById=new Map(meetings.map(m=>[m.id,m]));
     // A passage never needs to reconstruct every other member's cell. Reuse
     // exactly the canonical sources and amounts, narrowing before aggregation.
@@ -72,7 +73,11 @@ export class MemberEnvelopeService{
       const review=cellReviews.filter(r=>r.createdBy===c.actorId).sort((a,b)=>Number(b.data.reviewSequence??0)-Number(a.data.reviewSequence??0)||b.updatedAt.localeCompare(a.updatedAt))[0];
       const latestByManager=new Map<string,any>();
       for(const r of cellReviews.slice().sort((a,b)=>Number(a.data.reviewSequence??0)-Number(b.data.reviewSequence??0)||a.updatedAt.localeCompare(b.updatedAt)))latestByManager.set(r.createdBy,r);
-      const hasOpenDispute=[...latestByManager.values()].some(r=>String(r.data.decision)==='RESERVE');
+      const approvedBy=[...latestByManager.values()].filter(r=>String(r.data.decision)==='APPROVE').map(r=>r.createdBy);
+      const disputedRecords=[...latestByManager.values()].filter(r=>String(r.data.decision)==='RESERVE');
+      const disputedBy=disputedRecords.map(r=>r.createdBy);
+      const disputeReasons=disputedRecords.map(r=>({actorId:r.createdBy,reason:String(r.data.reason??'')}));
+      const hasOpenDispute=disputedBy.length>0;
       const cellCorrections=corrections.filter(x=>x.data.meetingId===cell.meetingId&&x.data.membershipId===cell.membershipId&&x.data.rubricId===cell.rubricId).sort((a,b)=>Number(b.data.cellVersion??0)-Number(a.data.cellVersion??0)||b.updatedAt.localeCompare(a.updatedAt));
       const latestCorrection=cellCorrections.find(x=>Number(x.data.cellVersion)===cell.cellVersion)??cellCorrections[0];
       const cellPositions=positions.filter(p=>p.meetingId===cell.meetingId&&p.membershipId===cell.membershipId&&p.rubricId===cell.rubricId);
@@ -84,7 +89,7 @@ export class MemberEnvelopeService{
       const previousAmount=!isFirstEntry&&rawPrev!==undefined&&rawPrev!==null&&Number.isFinite(Number(rawPrev))?Number(rawPrev):undefined;
       const reason=latestCorrection?.data?.reason?String(latestCorrection.data.reason):undefined;
       const meetingClosed=meetingsById.get(cell.meetingId)?.status==='closed';
-      return{...cell,isFirstEntry,previousAmount,reason,hasOpenDispute,meetingClosed,reviewRequired:Boolean(access.manager&&cell.actorId&&cell.actorId!==c.actorId&&review?.data.decision!=='APPROVE'),reviewDecision:review?String(review.data.decision):undefined};
+      return{...cell,isFirstEntry,previousAmount,reason,hasOpenDispute,approvedBy,disputedBy,disputeReasons,activeManagerCount,meetingClosed,reviewRequired:Boolean(access.manager&&cell.actorId&&cell.actorId!==c.actorId&&review?.data.decision!=='APPROVE'),reviewDecision:review?String(review.data.decision):undefined};
     });
     const watermark=visible.reduce((n,x)=>Math.max(n,Date.parse(x.updatedAt)||0),0);
     return{cells:visible,watermark,generatedAt:now()};

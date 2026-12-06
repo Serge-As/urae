@@ -1,5 +1,5 @@
 import type {Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import {prepareDocumentReview,confirmDocumentReview} from './review.js';
@@ -7,7 +7,7 @@ export {prepareDocumentReview,confirmDocumentReview,documentNumbers,DOCUMENT_REV
 
 export interface GroupDocumentInput{title:string;content?:string;artifactKey?:string;fingerprint?:string;kind?:string;source?:string;page?:string;reviewSourceText?:string;reviewConfirmation?:{numbersConfirmed:boolean;contentConfirmed:boolean};}
 export interface GroupDocumentRecord{id:Id;groupId:Id;title:string;summary?:string;artifactKey?:string;fingerprint?:string;kind?:string;source?:string;page?:string;version:number;status:string;createdAt:string;updatedAt:string;createdBy:Id;}
-const MODULE='GOVERNANCE.DOCUMENTS',MANAGERS=new Set(['founder','manager','admin','president','treasurer']);
+const MODULE='GOVERNANCE.DOCUMENTS',MANAGERS={has:(r:string)=>hasManagerRole([r])};
 const clean=(value:unknown,max=240)=>{const v=String(value??'').normalize('NFKC').trim();return v?v.slice(0,max):undefined;};
 const parse=(r:WorkspaceRecord):GroupDocumentRecord=>({id:r.id,groupId:String(r.groupId??''),title:r.title,summary:r.summary,artifactKey:r.data.artifactKey?String(r.data.artifactKey):undefined,fingerprint:r.data.fingerprint?String(r.data.fingerprint):undefined,kind:r.data.kind?String(r.data.kind):undefined,source:r.data.source?String(r.data.source):undefined,page:r.data.page?String(r.data.page):undefined,version:Number(r.data.version??1),status:r.status,createdAt:r.createdAt,updatedAt:r.updatedAt,createdBy:r.createdBy});
 

@@ -1,5 +1,5 @@
 import type {Id,Membership,RubricDefinition,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
@@ -16,7 +16,7 @@ export interface MiscRubricTemplate{
 export interface MiscPostingResult{template:MiscRubricTemplate;receiptId:Id;ledgerEntryId:Id;amount:number;currency:'XAF';}
 
 const CATALOG='RUBRIC.MISC_CATALOG',POSTINGS='RUBRIC.MISC_POSTING';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const safe=(value:string)=>value.trim().replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,80);
 const templateId=(groupId:string,kind:string)=>'misc_'+safe(groupId)+'_'+kind.toLowerCase();

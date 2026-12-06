@@ -1,11 +1,11 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
 export type RubricExceptionScope='GROUP'|'MEMBERSHIP'|'MEETING';
 export type RubricExceptionState='PROPOSED'|'APPROVED'|'REJECTED'|'CLOSED';
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const text=(v:unknown,n=4000)=>String(v??'').trim().slice(0,n);
 

@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import {PRODUCT_MODULES} from '../../module-registry/src/index.js';
 import * as practice from './practice.js';
 import * as solutions from './forum-solutions.js';
@@ -12,7 +12,7 @@ export type KnowledgeSensitivity='PUBLIC'|'GROUP'|'PRIVATE';
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=2000)=>String(v??'').trim().slice(0,n);
 const toks=(v:string)=>v.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 
 export class KnowledgeAcademyService{
   constructor(public repo:PlatformRepository,public kernel:PlatformKernel){}

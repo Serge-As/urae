@@ -10,7 +10,7 @@ import { D1PlatformRepository, InMemoryPlatformRepository, type D1DatabaseLike, 
 import { FoundationService, LedgerService, MeetingService, starterGroupOperatingPolicy, compareNormalizedCellIntents, financialCellWinnerRecordId, financialCellIntentRecordId } from '../../../packages/domain/src/index.js';
 import { DiscoveryService, MembershipGatewayService } from '../../../packages/discovery/src/index.js';
 import { RubricKnowledgeService } from '../../../packages/rubrics/src/index.js';
-import { makeId, type OutboxItem, type GroupOperatingPolicy, type ProjectCapability, type RubricOperatingModel, type RubricPolicies, type WorkspaceRecord, type WorkspaceStatus } from '../../../packages/contracts/src/index.js';
+import { hasManagerRole, makeId, type OutboxItem, type GroupOperatingPolicy, type ProjectCapability, type RubricOperatingModel, type RubricPolicies, type WorkspaceRecord, type WorkspaceStatus } from '../../../packages/contracts/src/index.js';
 import { PRODUCT_MODULES, PRODUCT_CAPABILITY_COUNT, buildProductReadinessReport } from '../../../packages/module-registry/src/index.js';
 import {
   CompletionSuiteService, COMPLETION_WORKFLOWS, buildLoanSchedule, applyLoanPayment, compareRules,
@@ -234,7 +234,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const group=await repo.getGroup(ctx.tenantId,groupId);if(!group)throw Error('GROUP_NOT_FOUND');
     if(group.createdBy===ctx.actorId)return group;
     const member=(await repo.listMemberships(ctx.tenantId,groupId)).find(m=>m.userId===ctx.actorId&&m.status==='active');
-    if(!member || manage && !member.roles.some(r=>['founder','manager','admin','president','treasurer'].includes(r)))throw Error('FORBIDDEN_SCOPE');
+    if(!member || manage && !hasManagerRole(member.roles))throw Error('FORBIDDEN_SCOPE');
     return group;
   };
   const liveStubFor=(groupId:string)=>{
@@ -299,7 +299,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
 
   const managerUserIds=async(groupId:string)=>{
     const group=await requireGroup(groupId,true),ids=new Set<string>([group.createdBy]);
-    for(const m of await repo.listMemberships(ctx.tenantId,groupId))if(m.status==='active'&&m.roles.some(r=>['founder','manager','admin','president','treasurer','secretary','auditor'].includes(r)))ids.add(m.userId);
+    for(const m of await repo.listMemberships(ctx.tenantId,groupId))if(m.status==='active'&&hasManagerRole(m.roles))ids.add(m.userId);
     return [...ids];
   };
   const actorLabelFor=async(actorId:string)=>{const user=await repo.getUser(actorId);return user?.displayName??actorId;};
@@ -1127,14 +1127,14 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       if(action==='events'&&request.method==='GET'){
         await requireGroup(groupId,false);
         const after=url.searchParams.get('after')??'0',limit=url.searchParams.get('limit')??'100';
-        return stub.fetch(new Request('https://group-live.internal/events?after='+encodeURIComponent(after)+'&limit='+encodeURIComponent(limit)+'&userId='+encodeURIComponent(ctx.actorId)+'&manager='+(ctx.groupRoles.some(r=>['founder','manager','admin','president','treasurer'].includes(r))?'1':'0')));
+        return stub.fetch(new Request('https://group-live.internal/events?after='+encodeURIComponent(after)+'&limit='+encodeURIComponent(limit)+'&userId='+encodeURIComponent(ctx.actorId)+'&manager='+(hasManagerRole(ctx.groupRoles)?'1':'0')));
       }
       if(action==='connect'&&request.method==='GET'){
         // Signed live tickets are already group-scoped by authenticatedApi.
         // Fallback to the canonical D1 authorization path for legacy clients.
         if(!trustedLiveTicket)await requireGroup(groupId,false);
         const after=url.searchParams.get('after')??'0';
-        return stub.fetch(new Request('https://group-live.internal/connect?userId='+encodeURIComponent(ctx.actorId)+'&after='+encodeURIComponent(after)+'&manager='+(ctx.groupRoles.some(r=>['founder','manager','admin','president','treasurer'].includes(r))?'1':'0'),{method:'GET',headers:request.headers}));
+        return stub.fetch(new Request('https://group-live.internal/connect?userId='+encodeURIComponent(ctx.actorId)+'&after='+encodeURIComponent(after)+'&manager='+(hasManagerRole(ctx.groupRoles)?'1':'0'),{method:'GET',headers:request.headers}));
       }
       if(action==='signal'&&request.method==='POST'){
         const body=await readJson<Record<string,unknown>>(request),type=String(body.type??'');
@@ -3759,7 +3759,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const myMembershipRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/me$/);
     if(myMembershipRoute&&request.method==='GET'){
       const groupId=myMembershipRoute[1]!,group=await requireGroup(groupId),membership=(await repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active');
-      return json({membership:membership??null,isManager:group.createdBy===ctx.actorId||Boolean(membership?.roles.some(r=>['founder','manager','admin','president','treasurer','auditor'].includes(r))),group:{id:group.id,name:group.name,kind:group.kind}},200,cors);
+      return json({membership:membership??null,isManager:group.createdBy===ctx.actorId||hasManagerRole(membership?.roles),group:{id:group.id,name:group.name,kind:group.kind}},200,cors);
     }
 
     const operationalSheetRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/members\/([^/]+)\/operational-sheet$/);
@@ -3785,7 +3785,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const memberHistoryRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/members\/([^/]+)\/financial-history$/);
     if(memberHistoryRoute&&request.method==='GET'){
       const groupId=memberHistoryRoute[1]!,membershipId=memberHistoryRoute[2]!,group=await requireGroup(groupId),target=await repo.getMembership(ctx.tenantId,groupId,membershipId);if(!target)throw new Error('MEMBERSHIP_NOT_FOUND');
-      const viewer=(await repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active'),manager=group.createdBy===ctx.actorId||Boolean(viewer?.roles.some(r=>['founder','manager','admin','president','treasurer','auditor'].includes(r)));
+      const viewer=(await repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active'),manager=group.createdBy===ctx.actorId||hasManagerRole(viewer?.roles);
       if(!manager&&target.userId!==ctx.actorId)throw new Error('FORBIDDEN_SCOPE');
       const limit=Math.min(100,Math.max(10,Math.trunc(finite(url.searchParams.get('limit'),50)))),cursorRaw=url.searchParams.get('cursor')??'';
       let cursor:{at:string;id:string}|undefined;if(cursorRaw){try{const x=JSON.parse(decodeURIComponent(cursorRaw));if(Array.isArray(x)&&x.length===2)cursor={at:String(x[0]),id:String(x[1])};}catch{throw new Error('INVALID_CURSOR');}}
@@ -3799,7 +3799,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const notebookRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/members\/([^/]+)\/notebook$/);
     if(notebookRoute&&request.method==='GET'){
       const groupId=notebookRoute[1]!,membershipId=notebookRoute[2]!,group=await requireGroup(groupId),target=await repo.getMembership(ctx.tenantId,groupId,membershipId);if(!target)throw new Error('MEMBERSHIP_NOT_FOUND');
-      const viewer=(await repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active'),manager=group.createdBy===ctx.actorId||Boolean(viewer?.roles.some(r=>['founder','manager','admin','president','treasurer'].includes(r)));
+      const viewer=(await repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active'),manager=group.createdBy===ctx.actorId||hasManagerRole(viewer?.roles);
       if(!manager&&target.userId!==ctx.actorId)throw new Error('FORBIDDEN_SCOPE');
       const [statement,obligations,attendance,participations,profile,allWorkspace]=await Promise.all([
         ledger.memberStatement(ctx.tenantId,groupId,membershipId,url.searchParams.get('asOf')??undefined),

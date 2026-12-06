@@ -3,7 +3,7 @@ import type {
   Group, GroupProject, Id, LedgerAccount, LedgerEntry, LedgerLine, LedgerSummary, MeetingSession, Membership,
   Money, Obligation, User, CaseRecord, EvidenceRecord, GroupOperatingPolicy, ProjectCapability, ProjectAccessGrant, LatePostingTrace, MemberStatement, GroupProjectLaunchProfile, WorkspaceRecord, NormalizedCellIntentOrder
 } from '../../contracts/src/index.js';
-import { makeId } from '../../contracts/src/index.js';
+import {BUREAU_MANAGER_ROLES, hasManagerRole, makeId} from '../../contracts/src/index.js';
 import type { PlatformRepository, FinancialCorrectionPlan } from '../../repositories/src/index.js';
 import { PlatformKernel } from '../../platform-kernel/src/index.js';
 import type {LaunchRubricPlan} from '../../contracts/src/index.js';
@@ -50,7 +50,6 @@ export const financialCellIntentRecordId=(tenantId:string,groupId:string,command
 const now = (): string => new Date().toISOString();
 const requiredTextCode = (value:string):string => { const clean=value.trim().replace(/[^A-Z0-9_]/gi,'_').toUpperCase(); if(!clean)throw new Error('LEDGER_ACCOUNT_CODE_REQUIRED'); return clean; };
 
-const MANAGEMENT_ROLES = new Set(['founder','manager','admin','president','treasurer']);
 const GROUP_KINDS = new Set<Group['kind']>(['association','rotating_tontine','in_kind_tontine','hybrid']);
 const GOVERNANCE_MODELS = new Set<Group['governanceModel']>(['community','founder_managed','delegated','ngo_supported','hybrid']);
 
@@ -60,7 +59,7 @@ export const starterGroupOperatingPolicy = (): GroupOperatingPolicy => ({
     mode: 'GOVERNED',
     requireReason: true,
     approval: {
-      roleCodes: ['founder','president','treasurer','manager'],
+      roleCodes: [...BUREAU_MANAGER_ROLES],
       minimumApprovals: 1,
       founderOverride: true
     }
@@ -86,7 +85,7 @@ const assertCanManageGroup = async (repo:PlatformRepository,ctx:{actorId:Id;tena
   if(group.createdBy===ctx.actorId) return group;
   const memberships=await repo.listMemberships(tenantId,groupId);
   const membership=memberships.find(m=>m.userId===ctx.actorId&&m.status==='active');
-  if(!membership||!membership.roles.some(r=>MANAGEMENT_ROLES.has(r))) throw new Error('FORBIDDEN_SCOPE');
+  if(!membership||!hasManagerRole(membership.roles)) throw new Error('FORBIDDEN_SCOPE');
   return group;
 };
 
@@ -95,7 +94,7 @@ const registerGroupPolicies = (kernel: PlatformKernel): void => {
   kernel.policy.register('group:manage', (ctx, input) => {
     const groupId = (input as { groupId?: string } | undefined)?.groupId;
     const allowed = Boolean(groupId && (ctx.activeGroupId === groupId || !ctx.activeGroupId) &&
-      (ctx.groupRoles.includes('manager') || ctx.groupRoles.includes('founder')));
+      hasManagerRole(ctx.groupRoles));
     return { allowed, reason: allowed ? 'GROUP_SCOPE_AND_ROLE' : 'FORBIDDEN_SCOPE' };
   });
   kernel.policy.register('mandate:right',(ctx,input)=>{
@@ -450,7 +449,7 @@ export class MeetingService {
 
   async listBenefitDeclarations(tenantId:Id,groupId:Id,meetingId:Id):Promise<Array<WorkspaceRecord&{displayName:string}>>{
     const ctx=this.kernel.context.get();const group=await assertCanAccessGroup(this.repo,ctx,tenantId,groupId),memberships=await this.repo.listMemberships(tenantId,groupId);
-    const manager=group.createdBy===ctx.actorId||memberships.some(m=>m.userId===ctx.actorId&&m.status==='active'&&m.roles.some(r=>MANAGEMENT_ROLES.has(r)));
+    const manager=group.createdBy===ctx.actorId||memberships.some(m=>m.userId===ctx.actorId&&m.status==='active'&&hasManagerRole(m.roles));
     const rows=(await this.repo.listWorkspaceRecords(tenantId,'MEETING.BENEFICIARIES',groupId)).filter(x=>String(x.data.meetingId??'')===meetingId&&x.tags.includes('beneficiary')&&!x.tags.includes('evidence'));
     const visible=manager?rows:rows.filter(x=>memberships.find(m=>m.id===String(x.data.membershipId??''))?.userId===ctx.actorId),out:Array<WorkspaceRecord&{displayName:string}>=[];
     for(const row of visible){const m=memberships.find(x=>x.id===String(row.data.membershipId??'')),u=m?await this.repo.getUser(m.userId):undefined;out.push({...structuredClone(row),displayName:u?.displayName??m?.userId??String(row.data.membershipId??'')});}
@@ -463,7 +462,7 @@ export class MeetingService {
     const member=await this.repo.getMembership(tenantId,groupId,input.membershipId);if(!member||member.status==='left')throw Error('MEMBERSHIP_NOT_FOUND');
     if(input.rubricId&&!(await this.repo.getRubricDefinition(tenantId,groupId,input.rubricId)))throw Error('RUBRIC_NOT_FOUND');
     if(input.amount!==undefined)assertIntNonNegative('benefitAmount',input.amount);
-    const manager=group.createdBy===ctx.actorId||(await this.repo.listMemberships(tenantId,groupId)).some(m=>m.userId===ctx.actorId&&m.status==='active'&&m.roles.some(r=>MANAGEMENT_ROLES.has(r)));
+    const manager=group.createdBy===ctx.actorId||(await this.repo.listMemberships(tenantId,groupId)).some(m=>m.userId===ctx.actorId&&m.status==='active'&&hasManagerRole(m.roles));
     const self=member.userId===ctx.actorId;
     if(input.method==='MEMBER_CONFIRMATION'&&!self)throw Error('MEMBER_SELF_ACTION_REQUIRED');
     if(input.method!=='MEMBER_CONFIRMATION'&&!manager)throw Error('FORBIDDEN_SCOPE');
@@ -492,7 +491,7 @@ export class MeetingService {
 
   async listBenefitEvidence(tenantId:Id,groupId:Id,meetingId:Id):Promise<EvidenceRecord[]>{
     const ctx=this.kernel.context.get();const group=await assertCanAccessGroup(this.repo,ctx,tenantId,groupId),memberships=await this.repo.listMemberships(tenantId,groupId);
-    const manager=group.createdBy===ctx.actorId||memberships.some(m=>m.userId===ctx.actorId&&m.status==='active'&&m.roles.some(r=>MANAGEMENT_ROLES.has(r)));
+    const manager=group.createdBy===ctx.actorId||memberships.some(m=>m.userId===ctx.actorId&&m.status==='active'&&hasManagerRole(m.roles));
     return (await this.repo.listEvidence(tenantId,'meeting_benefit')).filter(x=>String(x.data.groupId??'')===groupId&&String(x.data.meetingId??'')===meetingId&&(manager||memberships.find(m=>m.id===String(x.data.membershipId??''))?.userId===ctx.actorId));
   }
 }

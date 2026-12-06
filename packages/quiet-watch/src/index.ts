@@ -1,10 +1,10 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
 type Severity='INFO'|'WATCH'|'HIGH'|'CRITICAL';
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=1000)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,n);
 const safeJson=<T>(v:unknown,f:T):T=>{try{return JSON.parse(String(v??'')) as T;}catch{return f;}};

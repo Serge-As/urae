@@ -1,10 +1,10 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
 type SuccessionState='RECORDED'|'CONFIRMED'|'REVOKED'|'ARCHIVED';
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const text=(v:unknown,n=2000)=>String(v??'').trim().slice(0,n);
 

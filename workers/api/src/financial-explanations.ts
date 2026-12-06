@@ -1,3 +1,4 @@
+import { hasManagerRole } from '../../../packages/contracts/src/index.js';
 import type {PlatformRepository} from '../../../packages/repositories/src/index.js';
 import type {LedgerService} from '../../../packages/domain/src/index.js';
 import type {CompletionSuiteService} from '../../../packages/completion/src/index.js';
@@ -6,7 +7,6 @@ import {simulatePeriodicLoan,summarizePeriodicLoan} from '../../../packages/loan
 import {buildSavingsCalculationCopy,verifySavingsCalculationCopy,financeDigest} from '../../../packages/savings-yield/src/proof.js';
 
 type Dependencies={repo:PlatformRepository;ledger:LedgerService;completion:CompletionSuiteService;ctx:{tenantId:string;actorId:string};requireGroup:(id:string,manage?:boolean)=>Promise<any>;resolveLoanPolicy:(loan:any,policy:any)=>any};
-const management=new Set(['founder','manager','admin','president','treasurer']);
 const integer=(v:unknown,name:string,min=0,max=Number.MAX_SAFE_INTEGER)=>{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<min||v>max)throw Error('INVALID_'+name);return v;};
 const safeSum=(values:number[])=>{const result=values.reduce((n,x)=>n+BigInt(integer(x>=0?x:-x,'FINANCE_AMOUNT'))*(x<0?-1n:1n),0n);if(result>BigInt(Number.MAX_SAFE_INTEGER)||result<BigInt(-Number.MAX_SAFE_INTEGER))throw Error('INVALID_FINANCE_TOTAL');return Number(result);};
 const date=(raw:string|null,fallback:number)=>{if(raw===null||raw==='')return fallback;const n=Date.parse(raw);if(!Number.isFinite(n))throw Error('INVALID_STATEMENT_DATE');return n;};
@@ -18,7 +18,7 @@ export async function financialExplanationRoute(request:Request,url:URL,d:Depend
   if(!route)return undefined;
   const groupId=route[1]!,action=route[2]!,{repo,ledger,completion,ctx}=d;
   const group=await d.requireGroup(groupId,false),members=await repo.listMemberships(ctx.tenantId,groupId),self=members.find(m=>m.userId===ctx.actorId&&m.status==='active');
-  const manager=group.createdBy===ctx.actorId||Boolean(self?.roles.some(r=>management.has(r)));
+  const manager=group.createdBy===ctx.actorId||hasManagerRole(self?.roles);
   const body=async()=>{const raw=await request.text();if(raw.length>131072)throw Error('INVALID_FINANCE_REQUEST_SIZE');return JSON.parse(raw||'{}') as any;};
   const stamp=()=>({groupId,generatedAt:new Date().toISOString(),source:'CANONICAL_OWNER_READ_PROJECTION',financialPosting:false});
   if(action==='explanation'&&request.method==='GET'){

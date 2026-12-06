@@ -2,7 +2,7 @@ import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord} from '../../contracts/src/index.js';
 import type {ArtifactStoreLike} from '../../imports/src/store.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 export const VISUAL_SLOTS=['HOME_HERO','GROUP_LOGO','GROUP_COVER','MARKET_HERO','FORUM_HERO','PROFILE_PHOTO','AD_CREATIVE','MARKET_PRODUCT','PARTNER_CREATIVE','FORUM_PHOTO'] as const;
 export type VisualSlot=typeof VISUAL_SLOTS[number];
@@ -11,7 +11,7 @@ const SLOT_MODULE='MEDIA.VISUAL_SLOT';
 const CONSENT_MODULE='MEDIA.PROFILE_CONSENT';
 const FORUM_MODULE='MEDIA.FORUM_PHOTO';
 const MAX_MEDIA_BYTES=2_000_000;
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const keyFor=(groupId:string,slot:VisualSlot,actorId:string)=>'visual_slot_'+encodeURIComponent(groupId)+'_'+slot+(['PROFILE_PHOTO','PARTNER_CREATIVE'].includes(slot)?'_'+encodeURIComponent(actorId):'');
 const stockVisualKey=(groupId:string,stockId:string)=>'visual_stock_'+encodeURIComponent(groupId)+'_'+encodeURIComponent(stockId);
 const consentKey=(groupId:string,actor:string)=>'visual_consent_'+encodeURIComponent(groupId)+'_'+encodeURIComponent(actor);

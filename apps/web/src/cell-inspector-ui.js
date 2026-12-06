@@ -208,6 +208,27 @@ export function createCellInspectorUI({
     if (data.hasOpenDispute || data.isConflict) {
       body.append(el('p', tx('⚠ Contestation ou divergence ouverte sur cette cellule. La valeur courante reste affichée jusqu’à décision.', '⚠ Dispute or divergence open on this cell. Current value remains displayed pending decision.'), 'eco-inspector-flag is-danger'));
     }
+    const approvedBy = Array.isArray(data.approvedBy) ? data.approvedBy : [];
+    const disputedBy = Array.isArray(data.disputedBy) ? data.disputedBy : [];
+    const disputeReasons = Array.isArray(data.disputeReasons) ? data.disputeReasons : [];
+    const activeManagerCount = Number(data.activeManagerCount ?? 0);
+    if (activeManagerCount > 0 || approvedBy.length > 0 || disputedBy.length > 0) {
+      const reviewWrap = el('div', undefined, 'eco-inspector-bureau-reviews');
+      const countText = activeManagerCount > 0
+        ? tx(`Avis du Bureau : ${approvedBy.length} / ${activeManagerCount} gestionnaires`, `Board reviews: ${approvedBy.length} / ${activeManagerCount} managers`)
+        : tx(`Avis du Bureau : ${approvedBy.length} approbation(s)`, `Board reviews: ${approvedBy.length} approval(s)`);
+      reviewWrap.append(el('p', countText, 'eco-inspector-bureau-summary'));
+      if (approvedBy.length > 0) {
+        reviewWrap.append(el('p', tx('Validé par : ', 'Approved by: ') + approvedBy.join(', '), 'eco-inspector-bureau-approved'));
+      }
+      if (disputedBy.length > 0 || disputeReasons.length > 0) {
+        const disputeLabel = disputeReasons.length > 0
+          ? disputeReasons.map(item => `${item.actorName || item.actorId || tx('Gestionnaire', 'Manager')}${item.reason ? ` (${item.reason})` : ''}`).join(' ; ')
+          : disputedBy.join(', ');
+        reviewWrap.append(el('p', tx('Contesté par : ', 'Disputed by: ') + disputeLabel, 'eco-inspector-bureau-disputed'));
+      }
+      body.append(reviewWrap);
+    }
     const live = getLivePresence(currentKey);
     if (live) {
       body.append(el('p', live, 'eco-inspector-flag is-live'));

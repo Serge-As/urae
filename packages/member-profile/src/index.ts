@@ -1,6 +1,7 @@
 import type {Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 export interface MemberProfileData{
   legalName?:string;displayAlias?:string;domicile?:string;quarter?:string;profession?:string;joinedYear?:number;
@@ -10,7 +11,7 @@ export interface MemberProfileData{
 }
 export interface MemberProfileRecord extends MemberProfileData{id:Id;groupId:Id;membershipId:Id;updatedAt:string;updatedBy:Id;}
 const MODULE='MEMBER.PROFILE';
-const MANAGERS=new Set(['founder','manager','admin','president','treasurer']);
+const MANAGERS={has:(r:string)=>hasManagerRole([r])};
 const clean=(value:unknown,max=180)=>{const v=String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ');return v?v.slice(0,max):undefined;};
 const lines=(value:unknown)=>Array.isArray(value)?value.map(x=>clean(x,120)).filter(Boolean).slice(0,30) as string[]:String(value??'').split(/[;\n]/).map(x=>clean(x,120)).filter(Boolean).slice(0,30) as string[];
 const listFrom=(value:unknown):string[]=>{if(typeof value!=='string'||!value)return[];try{const parsed=JSON.parse(value);return Array.isArray(parsed)?parsed.map(String).slice(0,30):[];}catch{return[];}};

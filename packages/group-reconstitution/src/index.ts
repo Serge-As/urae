@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {Group,Id,Membership,WorkspaceRecord,CaseRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 const now=()=>new Date().toISOString();
 const arr=(v:unknown):string[]=>{try{const x=JSON.parse(String(v??'[]'));return Array.isArray(x)?x.map(String):[];}catch{return[];}};
@@ -63,7 +63,7 @@ export class GroupReconstitutionService{
   }
   private async requireSuccessorManager(groupId:Id){
     const c=this.ctx(),g=await this.repo.getGroup(c.tenantId,groupId);if(!g)throw new Error('GROUP_NOT_FOUND');if(g.createdBy===c.actorId)return g;
-    const m=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active');if(!m||!m.roles.some(x=>['founder','manager','admin','president','treasurer'].includes(x)))throw new Error('FORBIDDEN_SCOPE');return g;
+    const m=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active');if(!m||!hasManagerRole(m.roles))throw new Error('FORBIDDEN_SCOPE');return g;
   }
   async recordDecision(groupId:Id,input:{decision:string;reason:string;nextAction?:string}){
     const c=this.ctx();await this.requireSuccessorManager(groupId);const decision=clean(input.decision,2000),reason=clean(input.reason,2000);if(!decision||!reason)throw new Error('SUCCESSION_DECISION_REQUIRED');

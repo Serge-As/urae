@@ -1,10 +1,10 @@
 import type {CaseRecord,EvidenceRecord,Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import * as resourceCalendar from './resource-calendar.js';
 
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const operationKey=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const qty=(v:number)=>{if(!Number.isSafeInteger(v)||v<=0)throw Error('INVALID_QUANTITY');return v;};

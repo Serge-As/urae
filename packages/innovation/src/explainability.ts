@@ -1,8 +1,9 @@
 import type {Id} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
-const roles=new Set(['founder','manager','admin','president','treasurer']);
+const roles={has:(r:string)=>hasManagerRole([r])};
 async function access(repo:PlatformRepository,kernel:PlatformKernel,groupId:Id,manage=false){
   const ctx=kernel.context.get();const group=await repo.getGroup(ctx.tenantId,groupId);if(!group)throw Error('GROUP_NOT_FOUND');
   if(group.createdBy===ctx.actorId)return;

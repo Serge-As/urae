@@ -517,7 +517,22 @@ Object.assign(EXTRA_FR_EN,{
   'Enregistrer la politique de répartition':'Save distribution policy',
   'Politique de groupe · aucune écriture financière créée par une simulation.':'Group policy · simulations create no financial ledger entry.',
   'Pré-remplir depuis un SMS MoMo / Orange Money (facultatif · aucune écriture automatique)':'Pre-fill from MoMo / Orange Money SMS (optional · no automatic ledger entry)',
-  'Pré-remplir le montant (sans enregistrer)':'Pre-fill amount (without saving)'
+  'Pré-remplir le montant (sans enregistrer)':'Pre-fill amount (without saving)',
+  'Rôles du Bureau':'Board roles',
+  'Gestionnaire':'Manager',
+  'Président':'President',
+  'Vice-président':'Vice-president',
+  'Trésorier':'Treasurer',
+  'Trésorier adjoint':'Deputy treasurer',
+  'Secrétaire':'Secretary',
+  'Secrétaire adjoint':'Deputy secretary',
+  'Commissaire / Auditeur':'Auditor',
+  'Censeur':'Censor',
+  'Membre du Bureau':'Board member',
+  'Aucun membre du Bureau désigné':'No board member assigned',
+  'Validé par : ':'Approved by: ',
+  'Contesté par : ':'Disputed by: ',
+  'Contestation du Bureau':'Board dispute'
 });
 
 const canonical = new Map<string,string>();

@@ -1552,3 +1552,53 @@ body.eco-canopee .group-home-priorities .group-home-priority.is-critical{border-
     padding: 4px 0;
   }
 }
+
+.member-bureau-summary {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #eef6f0;
+  border: 1px solid #c3dfc9;
+  color: #164e39;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.bureau-role-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7faf8;
+  border: 1px solid #dce6df;
+}
+
+.bureau-role-preset-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1d352a;
+  cursor: pointer;
+}
+
+.eco-inspector-bureau-reviews {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f4f7f5;
+  border: 1px solid #d5e2da;
+  font-size: 12.5px;
+}
+
+.eco-inspector-bureau-reviews p {
+  margin: 3px 0;
+}
+
+.eco-inspector-bureau-disputed {
+  color: #9f1239;
+  font-weight: 650;
+}

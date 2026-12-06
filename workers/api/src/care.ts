@@ -1,16 +1,15 @@
-import type {ActorContext,CaseRecord,CaseCareCategory,CaseCareCommand} from '../../../packages/contracts/src/index.js';
+import { hasManagerRole, type ActorContext,type CaseRecord,type CaseCareCategory,type CaseCareCommand } from '../../../packages/contracts/src/index.js';
 import type {PlatformRepository} from '../../../packages/repositories/src/index.js';
 import {PlatformKernel,caseOperationKey} from '../../../packages/platform-kernel/src/index.js';
 import {MarketService} from '../../../packages/market/src/index.js';
 
-const managerRoles=new Set(['founder','manager','admin','president','treasurer']);
 const fingerprint=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(x=>x.toString(16).padStart(2,'0')).join('');
 /** HTTP adapter only. Kernel.Cases owns transitions; MarketService owns order parties. */
 export function caseCareAdapter(repo:PlatformRepository,kernel:PlatformKernel){
  const ctx=()=>kernel.context.get();
  const groupRights=async(actorId:string,tenantId:string,groupId:string)=>{
   const group=await repo.getGroup(tenantId,groupId);if(!group||group.status==='archived')return{read:false,manage:false};if(group.createdBy===actorId)return{read:true,manage:true};
-  const member=(await repo.listMemberships(tenantId,groupId)).find(x=>x.userId===actorId&&x.status==='active');return{read:Boolean(member),manage:Boolean(member?.roles.some(x=>managerRoles.has(x)))};
+  const member=(await repo.listMemberships(tenantId,groupId)).find(x=>x.userId===actorId&&x.status==='active');return{read:Boolean(member),manage:hasManagerRole(member?.roles)};
  };
  const orderContext=async(record:CaseRecord,actorId=ctx().actorId)=>{
   const order=await repo.getMarketRecordById(record.subjectId);if(!order||record.care?.sourceTenantId&&record.care.sourceTenantId!==order.tenantId)throw Error('FORBIDDEN_SCOPE');
@@ -30,7 +29,7 @@ export function caseCareAdapter(repo:PlatformRepository,kernel:PlatformKernel){
  const detail=async(id:string)=>{
   const {record,rights:access}=await get(id),assignees:Array<{id:string;label:string}>=[];
   if(access.canManage){
-   let candidates=[ctx().actorId];if(record.care?.visibility==='GROUP_SUPPORT'&&record.groupId){const group=await repo.getGroup(record.tenantId,record.groupId);candidates=[group!.createdBy,...(await repo.listMemberships(record.tenantId,record.groupId)).filter(m=>m.status==='active'&&m.roles.some(x=>managerRoles.has(x))).map(m=>m.userId)];}
+   let candidates=[ctx().actorId];if(record.care?.visibility==='GROUP_SUPPORT'&&record.groupId){const group=await repo.getGroup(record.tenantId,record.groupId);candidates=[group!.createdBy,...(await repo.listMemberships(record.tenantId,record.groupId)).filter(m=>m.status==='active'&&hasManagerRole(m.roles)).map(m=>m.userId)];}
    for(const id of [...new Set(candidates)]){const user=await repo.getUser(id);assignees.push({id,label:user?.displayName??id});}
   }
   const ids=[...new Set([record.openedBy,...(record.care?.participantIds??[]),...(record.care?.assignedTo?[record.care.assignedTo]:[]),...(record.care?.events.map(x=>x.actorId)??[])])],people:Record<string,string>={};

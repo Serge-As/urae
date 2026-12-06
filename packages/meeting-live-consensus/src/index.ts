@@ -1,6 +1,6 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-import type {WorkspaceRecord} from '../../contracts/src/index.js';
+import { hasManagerRole, type WorkspaceRecord } from '../../contracts/src/index.js';
 
 export type ConsensusState='COLLECTING'|'DIVERGENT'|'MAJORITY_SELECTED'|'UNANIMOUS'|'RESERVE_OPEN';
 export interface ManagerProposal {actorId:string;value:string;label:string;color:string;submittedAt:string;}
@@ -12,7 +12,6 @@ export interface LiveConsensus {
 }
 
 const MODULE='MEETING.LIVE_CONSENSUS';
-const MANAGER_ROLES=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
 const PALETTE=['#2563eb','#16a34a','#9333ea','#ea580c','#0891b2','#be123c','#4f46e5','#0f766e'];
 const now=()=>new Date().toISOString();
 const stableColor=(actorId:string)=>{let h=0;for(const c of actorId)h=(h*31+c.charCodeAt(0))>>>0;return PALETTE[h%PALETTE.length]!;};
@@ -33,7 +32,7 @@ export class MeetingLiveConsensusService{
   private async managerIds(groupId:string):Promise<string[]>{
     const ctx=this.kernel.context.get(),g=await this.repo.getGroup(ctx.tenantId,groupId);if(!g)throw Error('GROUP_NOT_FOUND');
     const ids=new Set<string>([g.createdBy]);
-    for(const m of await this.repo.listMemberships(ctx.tenantId,groupId))if(m.status==='active'&&m.roles.some(r=>MANAGER_ROLES.has(r)))ids.add(m.userId);
+    for(const m of await this.repo.listMemberships(ctx.tenantId,groupId))if(m.status==='active'&&hasManagerRole(m.roles))ids.add(m.userId);
     return [...ids];
   }
   private async requireManager(groupId:string){

@@ -1,4 +1,5 @@
 import {markRubricHeader} from './smart-grid-view.js';
+import {hasManagerRole} from '../../../packages/contracts/src/index.js';
 import {contextLink}from'./context-link.js';
 import {tontineTimeline}from'./tontine-timeline.js';
 const entityCell=(tag,label,type,id)=>{const n=document.createElement(tag);n.append(contextLink(label,type,id));return n;};
@@ -58,8 +59,8 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     const group=getGroups().find(x=>x.id===app.activeGroup()),members=getMembers(),meetings=getMeetings().slice().sort((a,b)=>String(meetingAt(a)).localeCompare(String(meetingAt(b)))),rubrics=getRubrics();
     if(!group)return{group:null,members,meetings,rubrics,me:{isManager:false,membership:null},meeting:null};
     const remoteMe=options.cycleMe??await app.groupMe(options.snapshotOnly?{snapshotOnly:true}:{}).catch(()=>({isManager:false,membership:null}));
-    const actor=String(app.currentActor?.()??''),localMembership=members.find(x=>String(x.userId??'')===actor&&x.status!=='left')??null,managerRoles=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
-    const localManager=String(group.createdBy??'')===actor||Boolean((localMembership?.roles??[]).some(role=>managerRoles.has(String(role).toLowerCase())));
+    const actor=String(app.currentActor?.()??''),localMembership=members.find(x=>String(x.userId??'')===actor&&x.status!=='left')??null;
+    const localManager=String(group.createdBy??'')===actor||hasManagerRole(localMembership?.roles);
     // Offline snapshots may not contain /me yet. Never demote a locally-known manager
     // merely because that small projection is missing or stale.
     const me={...remoteMe,membership:remoteMe?.membership??localMembership,isManager:Boolean(remoteMe?.isManager||localManager)};

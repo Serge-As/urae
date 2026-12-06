@@ -1,6 +1,7 @@
 import type {Id, WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 export type DataUsePurpose='COLLECTIVE_LEARNING'|'COMMERCIAL_PERSONALIZATION'|'PARTNER_MATCHING'|'COMMUNITY_DISCOVERY';
 export type LearningCategory='MEETING_RHYTHM'|'RUBRIC_PATTERN'|'OPERATING_PRACTICE'|'UX_PREFERENCE'|'MARKET_INTEREST'|'COMMUNITY_INTEREST'|'DOCUMENT_RULE'|'FINANCIAL_BALANCE'|'DEBT'|'HEALTH_ASSISTANCE'|'DISPUTE'|'IDENTITY'|'CONTACT';
@@ -28,7 +29,7 @@ export interface GroupConciergeProfile {
 
 const MEMORY_MODULE='AI.GROUP_PRIVATE_MEMORY';
 const CONSENT_MODULE='PRIVACY.DATA_USE_CONSENT';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const SAFE_COLLECTIVE=new Set<LearningCategory>(['MEETING_RHYTHM','RUBRIC_PATTERN','OPERATING_PRACTICE','UX_PREFERENCE','MARKET_INTEREST','COMMUNITY_INTEREST']);
 const FORBIDDEN_COMMERCIAL=new Set<LearningCategory>(['DOCUMENT_RULE','FINANCIAL_BALANCE','DEBT','HEALTH_ASSISTANCE','DISPUTE','IDENTITY','CONTACT']);
 const now=()=>new Date().toISOString();

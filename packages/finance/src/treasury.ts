@@ -1,10 +1,10 @@
 import type {Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
 
-const managerRoles=new Set(['founder','manager','admin','president','treasurer']);
+const managerRoles={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const amount=(value:number)=>{if(!Number.isSafeInteger(value)||value<=0)throw Error('INVALID_AMOUNT');return value;};
 

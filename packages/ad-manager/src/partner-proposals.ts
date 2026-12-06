@@ -1,12 +1,12 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import {AdManagerService,type AdObjective} from './index.js';
 
 const MODULE='ADS.PARTNER_PROPOSAL';
 export type ProposalState='SUBMITTED'|'REJECTED'|'IMPORTED';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const clean=(v:unknown,max:number)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,max);
 const objectives=new Set<AdObjective>(['AWARENESS','COMMUNITY_JOIN','EVENT_RSVP','DEAL_OPEN','GROUP_BUY','LEAD','PARTNER_PROGRAM']);
 const safeRef=(value:string)=>/^(?:[a-z][a-z0-9-]{1,42}:[a-zA-Z0-9_-]{1,110}|\/[^/][^\s]{0,160})$/.test(value);

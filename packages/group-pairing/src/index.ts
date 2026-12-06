@@ -1,7 +1,7 @@
 import type {Id,Membership,User} from '../../contracts/src/index.js';
 import type {PlatformRepository,D1DatabaseLike} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 export type GroupJoinMode='AUTO_JOIN'|'HISTORICAL_MATCH';
 export interface GroupJoinInvite {
@@ -11,7 +11,7 @@ export interface PairingRequestView {
   requestId:string;groupId:Id;displayName:string;status:'PENDING'|'APPROVED'|'REJECTED';membershipId?:Id;createdAt:string;decidedAt?:string;decisionReason?:string;
 }
 
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const now=()=>new Date().toISOString();
 const normalize=(code:string)=>code.toUpperCase().replace(/[^A-Z0-9]/g,'');

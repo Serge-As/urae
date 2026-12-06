@@ -2,8 +2,9 @@ import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=800)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,n);
 

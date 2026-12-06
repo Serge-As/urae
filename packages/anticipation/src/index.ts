@@ -1,11 +1,11 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
 export type AnticipationLevel='CERTAIN'|'VERY_PROBABLE'|'HISTORICAL_INFERENCE'|'OPPORTUNITY';
 export interface AnticipationSignal{id:string;level:AnticipationLevel;kind:string;title:string;detail:string;sourceRefs:string[];suggestedAt?:string;humanValidated:false;}
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 
 export class AnticipationService{

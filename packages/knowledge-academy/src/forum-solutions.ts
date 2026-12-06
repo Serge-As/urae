@@ -1,14 +1,14 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole, normalizeRoleCode} from '../../contracts/src/index.js';
 
 export type SolutionSource={id:string;engine:'LIVE'|'LEGACY'};
 export type SourceLoader=(groupId:string,hubId:string,ref:SolutionSource)=>Promise<unknown|undefined>;
 export interface SolutionInput {groupId:string;hubId:string;title:string;method:string;conditions:string;result:string;sources:SolutionSource[];consent:boolean;}
 const moduleId='LEARNING.KNOWLEDGE_BANK',clean=(v:unknown,n=4000)=>String(v??'').trim().slice(0,n);
 const parse=(v:unknown)=>JSON.parse(String(v??'[]')) as Array<SolutionSource&{hash:string}>;
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','moderator']);
+const managers={has:(r:string)=>hasManagerRole([r])||normalizeRoleCode(r)==='moderator'};
 async function hash(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
 async function access(repo:PlatformRepository,kernel:PlatformKernel,groupId:string){
  const c=kernel.context.get(),g=await repo.getGroup(c.tenantId,groupId);if(!g)throw Error('GROUP_NOT_FOUND');

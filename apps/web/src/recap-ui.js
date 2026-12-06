@@ -1,3 +1,4 @@
+import {hasManagerRole} from '../../../packages/contracts/src/index.js';
 const el=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const row=(label,value)=>{const p=el('p');p.append(el('strong',label+' : '),document.createTextNode(String(value??'—')));return p;};
 const detail=(label,type,id)=>{const a=el('a',label,'link-btn');a.href='#detail='+encodeURIComponent(type)+':'+encodeURIComponent(id);a.dataset.detailType=type;a.dataset.detailId=id;return a;};
@@ -61,7 +62,7 @@ export function mountRecapUI({app,getGroups,getMembers,getMeetings,getRubrics,is
     clear();
     if(!ledger)roots.recapAlerts.append(el('p','Ledger momentanément indisponible : aucune valeur financière n’est inventée.','truth-notice'));
 
-    const activeMembers=members.filter(m=>m.status==='active'),managerMembers=activeMembers.filter(m=>(m.roles??[]).some(r=>['founder','manager','admin','president','treasurer'].includes(r)));
+    const activeMembers=members.filter(m=>m.status==='active'),managerMembers=activeMembers.filter(m=>hasManagerRole(m.roles));
     const pendingApps=applications.filter(x=>x.status==='PENDING'),pendingPair=pairings.filter(x=>x.status==='PENDING');
     const now=Date.now(),validLinks=joinLinks.filter(x=>!x.revoked&&Date.parse(x.expiresAt)>now&&Number(x.usedCount)<Number(x.maxUses));
     const expiringLinks=validLinks.filter(x=>Date.parse(x.expiresAt)-now<24*60*60*1000);

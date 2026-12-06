@@ -1,7 +1,7 @@
 import type {
   Currency, Id, LedgerEntry, Membership, Obligation, WorkspaceRecord, WorkspaceStatus
 } from '../../contracts/src/index.js';
-import { makeId } from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type { PlatformRepository } from '../../repositories/src/index.js';
 import type { PlatformKernel } from '../../platform-kernel/src/index.js';
 
@@ -151,7 +151,7 @@ export const COMPLETION_WORKFLOWS: Record<CompletionKind, WorkflowSpec> = {
   }, false)
 };
 
-const MANAGEMENT_ROLES = new Set(['founder','manager','admin','president','treasurer']);
+const MANAGEMENT_ROLES = {has:(r:string)=>hasManagerRole([r])};
 const now = () => new Date().toISOString();
 const finiteInt = (name:string,value:number,min=0):number => {
   if(!Number.isSafeInteger(value) || value<min) throw new Error('INVALID_'+name.toUpperCase());

@@ -1,12 +1,12 @@
 import type { GroupDiscoveryMatch, GroupDiscoveryQuery, Id, MembershipApplication, PublicApproximateLocation, PublicGroupListing, User, WorkspaceRecord } from '../../contracts/src/index.js';
-import { makeId } from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type { PlatformRepository } from '../../repositories/src/index.js';
 import { PlatformKernel } from '../../platform-kernel/src/index.js';
 import { FoundationService } from '../../domain/src/index.js';
 import * as notebooks from './notebook.js';
 
 const now=()=>new Date().toISOString();
-const MANAGER_ROLES=new Set(['founder','manager','admin','president','treasurer']);
+const MANAGER_ROLES={has:(r:string)=>hasManagerRole([r])};
 const normalize=(v:string|undefined)=>String(v??'').trim().toLocaleLowerCase();
 const tokens=(v:string|undefined)=>normalize(v).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 

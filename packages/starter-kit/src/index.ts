@@ -1,9 +1,10 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 const MODULE_ID='RUBRIC.STARTER_KITS';
-const managerRoles=new Set(['founder','manager','admin','president','treasurer','secretary']);
+const managerRoles={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const text=(v:unknown,max:number)=>String(v??'').trim().slice(0,max);
 const safeJson=(v:unknown,max:number)=>{const raw=typeof v==='string'?v:JSON.stringify(v??null);if(raw.length>max)throw Error('STARTER_KIT_PAYLOAD_TOO_LARGE');JSON.parse(raw);return raw;};

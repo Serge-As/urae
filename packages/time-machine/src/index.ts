@@ -1,9 +1,9 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const json=(v:unknown,max=160000)=>{const raw=JSON.stringify(v);if(raw.length>max)throw Error('TIME_MACHINE_SNAPSHOT_TOO_LARGE');return raw;};
 const parse=<T>(v:unknown,fallback:T):T=>{try{return JSON.parse(String(v??'')) as T;}catch{return fallback;}};

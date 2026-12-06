@@ -1,9 +1,9 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole, BUREAU_MANAGER_ROLES} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=1200)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,n);
 type Approval={actorId:Id;at:string;roles:string[]};
@@ -32,7 +32,7 @@ export class MeetingReopenAuthorizationService{
     const {group,roles}=await this.access(groupId),c=this.ctx(),meeting=await this.repo.getMeeting(c.tenantId,groupId,meetingId);if(!meeting||meeting.status!=='closed')throw Error('MEETING_NOT_CLOSED');
     const late=group.operatingPolicy?.latePosting;if(!late||late.mode==='FORBIDDEN')throw Error('LATE_POSTING_NOT_ALLOWED');
     const reason=clean(input.reason);if(!reason)throw Error('LATE_POSTING_REASON_REQUIRED');
-    const allowed=late.approval.roleCodes?.length?late.approval.roleCodes:['founder','president','treasurer','manager'];
+    const allowed=late.approval.roleCodes?.length?late.approval.roleCodes:[...BUREAU_MANAGER_ROLES];
     if(!this.eligible(roles,allowed)&&c.actorId!==group.createdBy)throw Error('REOPEN_APPROVER_NOT_ELIGIBLE');
     let expiresAt=input.expiresAt?new Date(input.expiresAt).toISOString():'';
     if(input.expiresAt&&!Number.isFinite(Date.parse(expiresAt)))throw Error('INVALID_EXPIRES_AT');

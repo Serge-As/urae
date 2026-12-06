@@ -1,5 +1,5 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {ValueNetworkService} from '../../value-network/src/index.js';
@@ -20,14 +20,14 @@ export class CommunityMicroAdService{
  private async manager(groupId:Id){
    const c=this.ctx(),g=await this.member(groupId);if(g.createdBy===c.actorId)return true;
    const m=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active');
-   return Boolean(m?.roles.some(role=>['founder','manager','admin','president','treasurer','secretary'].includes(role)));
+   return hasManagerRole(m?.roles);
  }
  private async get(groupId:Id,id:Id){
    const c=this.ctx(),r=await this.repo.getWorkspaceRecord(c.tenantId,id);if(!r||r.groupId!==groupId||r.moduleId!=='COMMUNITY.MICRO_ADS')throw Error('MICRO_AD_NOT_FOUND');return r;
  }
  private async canMutate(r:WorkspaceRecord){
    const c=this.ctx();if(r.createdBy===c.actorId)return;const g=await this.repo.getGroup(c.tenantId,String(r.groupId));if(g?.createdBy===c.actorId)return;
-   const m=(await this.repo.listMemberships(c.tenantId,String(r.groupId))).find(x=>x.userId===c.actorId&&x.status==='active');if(!m||!m.roles.some(role=>['founder','manager','admin','president','secretary'].includes(role)))throw Error('FORBIDDEN_SCOPE');
+   const m=(await this.repo.listMemberships(c.tenantId,String(r.groupId))).find(x=>x.userId===c.actorId&&x.status==='active');if(!m||!hasManagerRole(m.roles))throw Error('FORBIDDEN_SCOPE');
  }
  async create(groupId:Id,input:{type:MicroAdType;category:string;text:string;locality:string;contactMode?:'CHAT'|'CONSENTED_REF';contactRef?:string;durationDays?:7|14|30;customExpiresAt?:string}){
    await this.member(groupId);const c=this.ctx();if(!['SEEK','OFFER'].includes(input.type))throw Error('INVALID_MICRO_AD_TYPE');
@@ -54,7 +54,7 @@ export class CommunityMicroAdService{
    const next={...r,data:{...r.data,marketplaceKind:type==='SEEK'?'NEED':'OFFER',marketplaceRef:target.id,marketplaceLinkedAt:now()},updatedAt:now()};await this.repo.saveWorkspaceRecord(next);return next;
  }
  async list(groupId:Id,input:{locality?:string;type?:MicroAdType;includeClosed?:boolean}={}){
-   const g=await this.member(groupId);const c=this.ctx(),membership=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active'),manager=g.createdBy===c.actorId||Boolean(membership?.roles.some(role=>['founder','manager','admin','president','secretary'].includes(role))),at=Date.now(),rows=(await this.repo.listWorkspaceRecords(c.tenantId,'COMMUNITY.MICRO_ADS',groupId)).filter(x=>!x.tags.includes('micro-ad-report'));
+   const g=await this.member(groupId);const c=this.ctx(),membership=(await this.repo.listMemberships(c.tenantId,groupId)).find(x=>x.userId===c.actorId&&x.status==='active'),manager=g.createdBy===c.actorId||hasManagerRole(membership?.roles),at=Date.now(),rows=(await this.repo.listWorkspaceRecords(c.tenantId,'COMMUNITY.MICRO_ADS',groupId)).filter(x=>!x.tags.includes('micro-ad-report'));
    const out=[];for(const r of rows){let state=String(r.data.microAdState??'DRAFT');if(state==='PUBLISHED'&&Date.parse(String(r.data.expiresAt))<=at){state='EXPIRED';const next={...r,status:'DONE' as const,tags:['micro-ad','type:'+String(r.data.microAdType),'state:EXPIRED'],data:{...r.data,microAdState:'EXPIRED',expiredAt:now()},updatedAt:now()};await this.repo.saveWorkspaceRecord(next);r.data=next.data;r.status=next.status;r.tags=next.tags;}
      if(state==='DRAFT'&&r.createdBy!==c.actorId&&!manager)continue;if(!input.includeClosed&&!['DRAFT','PUBLISHED'].includes(state))continue;if(input.type&&r.data.microAdType!==input.type)continue;if(input.locality&&String(r.data.locality).toLowerCase()!==input.locality.toLowerCase())continue;out.push(r);}
    return out.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));

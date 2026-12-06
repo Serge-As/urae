@@ -1,5 +1,4 @@
-import type {CaseRecord, Id, LedgerEntry, Membership, Obligation, WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import { hasManagerRole, makeId, type CaseRecord, type Id, type LedgerEntry, type Membership, type Obligation, type WorkspaceRecord } from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
@@ -17,7 +16,6 @@ export interface FinancialNotice {
 }
 
 const MODULE='FINANCE.MEMBER_CONTROL';
-const managers=new Set(['founder','manager','admin','president','treasurer','auditor']);
 const now=()=>new Date().toISOString();
 const noticeId=(groupId:string,membershipId:string,ledgerEntryId:string)=>'financial_notice_'+encodeURIComponent(JSON.stringify([groupId,membershipId,ledgerEntryId]));
 
@@ -64,7 +62,7 @@ export class MemberFinancialControlService{
     const ctx=this.kernel.context.get();const g=await this.repo.getGroup(ctx.tenantId,groupId);if(!g)return false;
     if(g.createdBy===ctx.actorId)return true;
     const ms=await this.repo.listMemberships(ctx.tenantId,groupId),m=ms.find(x=>x.userId===ctx.actorId&&x.status==='active');
-    return Boolean(m?.roles.some(r=>managers.has(r)));
+    return hasManagerRole(m?.roles);
   }
   private async requireSelfOrManager(groupId:string,membershipId:string):Promise<Membership>{
     const ctx=this.kernel.context.get(),m=await this.membership(groupId,membershipId);
@@ -87,7 +85,7 @@ export class MemberFinancialControlService{
     const id=noticeId(input.groupId,input.membershipId,input.entry.id),existing=await this.repo.getWorkspaceRecord(ctx.tenantId,id);
     if(existing)return toNotice(existing);
     const stamp=this.clock(),members=await this.repo.listMemberships(ctx.tenantId,input.groupId),group=await this.repo.getGroup(ctx.tenantId,input.groupId);
-    const managerIds=new Set(members.filter(x=>x.status==='active'&&x.roles.some(r=>managers.has(r))).map(x=>x.userId));
+    const managerIds=new Set(members.filter(x=>x.status==='active'&&hasManagerRole(x.roles)).map(x=>x.userId));
     if(group?.createdBy)managerIds.add(group.createdBy);
     const selfBenefit=Boolean(input.selfBenefit)||(m.userId===input.entry.createdBy&&managerIds.has(input.entry.createdBy));
     const previous=(await this.repo.listWorkspaceRecords(ctx.tenantId,MODULE,input.groupId)).map(toNotice).filter(n=>n.membershipId===m.id&&n.requiresIndependentReview&&n.reviewState!=='REVIEWED'&&!['OFFICER_CONFIRMED','MEMBER_APPROVED_AFTER_REVIEW'].includes(n.disputeState));
@@ -101,7 +99,7 @@ export class MemberFinancialControlService{
     const audit=this.kernel.audit.append({tenantId:ctx.tenantId,actorId:input.entry.createdBy,action:'MEMBER_FINANCIAL_NOTICE_CREATED',targetType:'financial_notice',targetId:id,requestId:ctx.requestId,metadata:{ledgerEntryId:input.entry.id,membershipId:m.id,selfBenefit,requiresIndependentReview}});
     await this.repo.saveAudit(audit);
     if(notice.requiresIndependentReview){
-      const reviewers=(await this.repo.listMemberships(ctx.tenantId,input.groupId)).filter(x=>x.status==='active'&&x.userId!==notice.authorId&&x.userId!==notice.userId&&x.roles.some(r=>managers.has(r)));
+      const reviewers=(await this.repo.listMemberships(ctx.tenantId,input.groupId)).filter(x=>x.status==='active'&&x.userId!==notice.authorId&&x.userId!==notice.userId&&hasManagerRole(x.roles));
       for(const reviewer of reviewers){
         const obligation:Obligation={id:'obligation_self_review_'+encodeURIComponent(JSON.stringify([id,reviewer.userId])),tenantId:ctx.tenantId,groupId:input.groupId,assigneeId:reviewer.userId,type:'FINANCIAL_INDEPENDENT_REVIEW',title:(notice.selfBenefit?'Vérifier une auto-modification financière : ':'Vérifier une correction financière : ')+input.operationType+' '+input.amount+' '+input.currency,dueAt:notice.reviewDueAt,priority:'high',status:'open',sourceType:'financial_notice',sourceId:id};
         await this.repo.saveObligation(obligation);

@@ -2,7 +2,7 @@ import {InternalPilotOperations,pilotSummary} from "./internal-pilots.js";
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 export type AdCampaignState='DRAFT'|'PENDING_REVIEW'|'APPROVED'|'ACTIVE'|'PAUSED'|'COMPLETED'|'REJECTED';
 export type AdObjective='AWARENESS'|'COMMUNITY_JOIN'|'EVENT_RSVP'|'DEAL_OPEN'|'GROUP_BUY'|'LEAD'|'PARTNER_PROGRAM';
@@ -30,7 +30,7 @@ export interface AdCampaign {
   createdAt:string;updatedAt:string;createdBy:string;moderationNote?:string;
 }
 const MODULE='ADS.MANAGER';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const sensitive=/(member|membership|user|account|phone|email|name|cni|identity|debt|arrear|balance|saving|loan|health|medical|assistance|dispute|religion|politic|sexual|criminal)/i;
 const clean=(v:string,max=300)=>v.trim().replace(/\s+/g,' ').slice(0,max);
 const now=()=>new Date().toISOString();

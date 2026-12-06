@@ -1,7 +1,8 @@
 import {selectHomePriorities} from './home-priorities.js';
+import {hasManagerRole} from '../../../packages/contracts/src/index.js';
 import {contextLink} from './context-link.js';
 const byId=id=>document.getElementById(id);
-const managerRoles=new Set(['founder','manager','admin','president','treasurer']);
+const managerRoles={has:role=>hasManagerRole([role])};
 const humanDate=value=>{if(!value)return'À compléter';try{return new Intl.DateTimeFormat(document.documentElement.lang==='en'?'en-GB':'fr-FR',{dateStyle:'long'}).format(new Date(value));}catch{return String(value??'—');}};
 const humanDateTime=value=>{if(!value)return'—';try{return new Intl.DateTimeFormat(document.documentElement.lang==='en'?'en-GB':'fr-FR',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));}catch{return String(value??'—');}};
 const t=(fr,en)=>document.documentElement.lang==='en'?en:fr;

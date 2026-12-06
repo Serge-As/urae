@@ -2,6 +2,7 @@ import type {Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 export type ExpenseScope='SHEET'|'BACKOFFICE';
 export interface ExpenseInput{
@@ -12,7 +13,7 @@ export interface ExpenseRecord{
   note?:string;ledgerEntryId:Id;createdAt:string;createdBy:Id;
 }
 const MODULE='FINANCE.EXPENSE';
-const MANAGERS=new Set(['founder','manager','admin','president','treasurer']);
+const MANAGERS={has:(r:string)=>hasManagerRole([r])};
 const safe=(v:string)=>v.trim().replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,120);
 
 const parse=(r:WorkspaceRecord):ExpenseRecord=>({

@@ -1,5 +1,5 @@
 import type {Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole, normalizeRoleCode} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 
@@ -8,7 +8,7 @@ export type CommunityVisibility='GROUP_PRIVATE'|'PLATFORM_PUBLIC';
 export type CommunityPostKind='DISCUSSION'|'ANNOUNCEMENT'|'OFFER'|'REQUEST';
 export interface CommunityRecord extends WorkspaceRecord{data:WorkspaceRecord['data']&{communityKind:CommunityKind;version:number};}
 
-const managers=new Set(['founder','manager','admin','president','treasurer','moderator']);
+const managers={has:(r:string)=>hasManagerRole([r])||normalizeRoleCode(r)==='moderator'};
 const now=()=>new Date().toISOString();
 
 export class CommunityService{

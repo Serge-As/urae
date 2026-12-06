@@ -1,7 +1,6 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import { hasManagerRole, makeId, type Id, type WorkspaceRecord } from '../../contracts/src/index.js';
 import {notificationIsQuiet} from './policy.js';
 import * as reminders from './reminders.js';
 export type {ReminderTarget,ReminderSource,ReminderResolver} from './reminders.js';
@@ -11,7 +10,6 @@ export interface NotificationPreferences {channels:Record<NotifyChannel,boolean>
 export interface GroupNoticeAction {view:string;anchor?:string;meetingId?:Id;membershipId?:Id;rubricId?:Id;entityKind?:string;entityId?:Id;label?:string}
 export interface GroupNotice {id:Id;groupId:Id;title:string;message:string;channels:NotifyChannel[];audience:'ALL_MEMBERS'|'MANAGERS'|'SELECTED'|'SELECTED_USERS';selectedMembershipIds:string[];selectedUserIds:string[];priority:'LOW'|'NORMAL'|'HIGH'|'CRITICAL';createdAt:string;createdBy:Id;delivery:Record<NotifyChannel,'AVAILABLE'|'MANUAL_SHARE'|'PROVIDER_PENDING'|'PROVIDER_CONFIRMED'>;action?:GroupNoticeAction;}
 const PREF='NOTIFY.PREFERENCES',NOTICE='NOTIFY.MESSAGE',READ='NOTIFY.READ',ATTEMPT='NOTIFY.ATTEMPT';
-const managerRoles=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
 const allChannels:NotifyChannel[]=['IN_APP','WEB_PUSH','EMAIL','SMS','WHATSAPP','TELEGRAM'];
 const now=()=>new Date().toISOString();
 const clean=(s:string,n=1000)=>s.trim().replace(/\s+/g,' ').slice(0,n);
@@ -26,8 +24,8 @@ export class NotificationService{
   scheduleReminder(input:Parameters<typeof reminders.scheduleReminder>[2],resolve:reminders.ReminderResolver){return reminders.scheduleReminder(this.repo,this.kernel,input,resolve);}
   reminderInbox(resolve:reminders.ReminderResolver){return reminders.reminderInbox(this.repo,this.kernel,resolve);}
   dismissReminder(id:string,expectedVersion:number){return reminders.dismissReminder(this.repo,this.kernel,id,expectedVersion);}
- private async groupAccess(groupId:Id,manage=false){const ctx=this.kernel.context.get(),group=await this.repo.getGroup(ctx.tenantId,groupId);if(!group)throw Error('GROUP_NOT_FOUND');if(group.createdBy===ctx.actorId)return{group,membership:(await this.repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active')};const membership=(await this.repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active');if(!membership||manage&&!membership.roles.some(r=>managerRoles.has(r)))throw Error('FORBIDDEN_SCOPE');return{group,membership};}
- private recipient(r:WorkspaceRecord,access:Awaited<ReturnType<NotificationService['groupAccess']>>){const ctx=this.kernel.context.get(),d=decode(r);if(d.audience==='ALL_MEMBERS')return true;if(d.audience==='MANAGERS')return access.group.createdBy===ctx.actorId||Boolean(access.membership?.roles.some(x=>managerRoles.has(x)));if(d.audience==='SELECTED_USERS')return d.selectedUserIds.includes(ctx.actorId);return Boolean(access.membership&&d.selectedMembershipIds.includes(access.membership.id));}
+ private async groupAccess(groupId:Id,manage=false){const ctx=this.kernel.context.get(),group=await this.repo.getGroup(ctx.tenantId,groupId);if(!group)throw Error('GROUP_NOT_FOUND');if(group.createdBy===ctx.actorId)return{group,membership:(await this.repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active')};const membership=(await this.repo.listMemberships(ctx.tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active');if(!membership||manage&&!hasManagerRole(membership.roles))throw Error('FORBIDDEN_SCOPE');return{group,membership};}
+ private recipient(r:WorkspaceRecord,access:Awaited<ReturnType<NotificationService['groupAccess']>>){const ctx=this.kernel.context.get(),d=decode(r);if(d.audience==='ALL_MEMBERS')return true;if(d.audience==='MANAGERS')return access.group.createdBy===ctx.actorId||hasManagerRole(access.membership?.roles);if(d.audience==='SELECTED_USERS')return d.selectedUserIds.includes(ctx.actorId);return Boolean(access.membership&&d.selectedMembershipIds.includes(access.membership.id));}
  private async noticeRecord(groupId:Id,id:Id){const access=await this.groupAccess(groupId),ctx=this.kernel.context.get(),r=await this.repo.getWorkspaceRecord(ctx.tenantId,id);if(!r||r.groupId!==groupId||r.moduleId!==NOTICE||r.status!=='ACTIVE')throw Error('NOTICE_NOT_FOUND');if(!this.recipient(r,access))throw Error('FORBIDDEN_SCOPE');return{r,access};}
  async canReadRecord(r:WorkspaceRecord){try{const ctx=this.kernel.context.get();if(r.tenantId!==ctx.tenantId)return false;if(r.moduleId===NOTICE){await this.noticeRecord(r.groupId!,r.id);return true;}if(r.createdBy!==ctx.actorId)return false;if(r.moduleId===ATTEMPT){await this.noticeRecord(r.groupId!,String(r.data.noticeId));return true;}return [PREF,READ].includes(r.moduleId);}catch{return false;}}
  async preferences():Promise<NotificationPreferences>{const ctx=this.kernel.context.get(),r=await this.repo.getWorkspaceRecord(ctx.tenantId,prefId(ctx.actorId));if(r){const raw=JSON.parse(String(r.data.channelsJson??'{}')) as Record<string,unknown>;return{channels:Object.fromEntries(allChannels.map(c=>[c,Boolean(raw?.[c])])) as NotificationPreferences['channels'],quietHours:r.data.quietHoursJson?JSON.parse(String(r.data.quietHoursJson)):undefined,snoozedUntil:r.data.snoozedUntil?String(r.data.snoozedUntil):undefined,digest:String(r.data.digest??'IMMEDIATE') as NotificationPreferences['digest'],updatedAt:r.updatedAt};}return{channels:{IN_APP:true,WEB_PUSH:true,EMAIL:false,SMS:false,WHATSAPP:false,TELEGRAM:false},digest:'IMMEDIATE',updatedAt:now()};}
@@ -60,7 +58,7 @@ export class NotificationService{
  async markRead(groupId:Id,noticeId:Id){await this.noticeRecord(groupId,noticeId);const ctx=this.kernel.context.get(),id=readId(noticeId,ctx.actorId),stamp=now();const {record:stored}=await this.repo.insertNotificationRecord({id,tenantId:ctx.tenantId,groupId,moduleId:READ,title:'Read receipt',summary:'Notification read',status:'DONE',tags:['notification-read'],data:{noticeId},createdBy:ctx.actorId,createdAt:stamp,updatedAt:stamp});return{noticeId,read:true,readAt:stored.createdAt,businessState:'NOT_INFERRED'};}
  async resolveAction(groupId:Id,id:Id){
   const {r,access}=await this.noticeRecord(groupId,id),ctx=this.kernel.context.get(),action=decode(r).action;
-  const manager=access.group.createdBy===ctx.actorId||Boolean(access.membership?.roles.some(role=>managerRoles.has(role)));
+  const manager=access.group.createdBy===ctx.actorId||hasManagerRole(access.membership?.roles);
   if(action?.view==='trash'&&action.entityId&&['MEMBER','MEETING','GROUP','RUBRIC'].includes(String(action.entityKind))){
    const kind=String(action.entityKind),trash=await this.repo.getWorkspaceRecord(ctx.tenantId,'trash_'+encodeURIComponent(JSON.stringify([groupId,kind,action.entityId])));
    if(!trash||trash.moduleId!=='TRASH.ITEM'||trash.groupId!==groupId||trash.data.kind!==kind||trash.data.entityId!==action.entityId)throw Error('NOTIFICATION_ACTION_UNAVAILABLE');

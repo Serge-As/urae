@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 export type BallotMode='NAMED'|'SECRET';
 export type BallotKind='YES_NO'|'SINGLE_CHOICE'|'MULTIPLE_CHOICE'|'RANKED';
@@ -12,7 +12,7 @@ export interface VoteTally {poll:PollView;castCount:number;quorumReached:boolean
 
 const POLL_MODULE='GOVERNANCE.VOTE';
 const BALLOT_MODULE='GOVERNANCE.VOTE.BALLOT';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const clean=(s:string,n=300)=>s.trim().replace(/\s+/g,' ').slice(0,n);
 const unique=(xs:string[])=>[...new Set(xs.map(x=>clean(String(x),120)).filter(Boolean))];

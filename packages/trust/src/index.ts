@@ -1,7 +1,7 @@
 import type { CommitmentBandId, CommitmentReliabilityProfile, Id, ReliabilityEvidence, WorkspaceRecord } from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 export {TrustVerificationService} from './verification.js';
 import {reviewLabAnswers,simulateLabFlow,LAB_REVIEW_VERSION,type LabAnswer,type LabFlow} from './lab-review.js';
 export {LAB_QUESTIONS,LAB_REVIEW_VERSION,reviewLabAnswers,simulateLabFlow} from './lab-review.js';
@@ -13,7 +13,7 @@ const points:Record<ReliabilityEvidence['kind'],number>={
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=1200)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,n);
-const managerRoles=new Set(['founder','manager','admin','president','treasurer']);
+const managerRoles={has:(r:string)=>hasManagerRole([r])};
 export type SafetyCaseState='DETECTED'|'TRIAGED'|'INVESTIGATING'|'ACTIONED'|'APPEALED'|'RESOLVED';
 export type SafetyCategory='IMPERSONATION'|'FAKE_SUPPLIER'|'MISLEADING_PROMISE'|'REPUTATION_MANIPULATION'|'CREDIT_FRAUD'|'PHISHING'|'PYRAMID_PONZI'|'PUBLIC_CONTENT'|'OTHER';
 export type SafetyAction='NO_ACTION'|'WARN'|'LIMIT'|'SUSPEND'|'RESTORE';

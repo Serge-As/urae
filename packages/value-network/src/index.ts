@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 export type NeedState='DRAFT'|'VALIDATED'|'PUBLISHED'|'MATCHED'|'PROCUREMENT_DRAFTED'|'CLOSED'|'CANCELLED';
 export type OfferKind='SUPPLIER'|'NOW'|'HARVEST'|'FRESH_DROP'|'PICKUP'|'SERVICE';
@@ -14,7 +14,7 @@ const money=(v:unknown,name:string,allowUnknown=false)=>{
   if((v===undefined||v===null||v==='')&&allowUnknown)return null;
   const n=Number(v);if(!Number.isSafeInteger(n)||n<0)throw new Error('INVALID_'+name);return n;
 };
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const tokens=(v:unknown)=>[...new Set(norm(v).split(/[^a-z0-9]+/).filter(x=>x.length>1))];
 
 type UnitInfo={family:string;factor:number;label:string};

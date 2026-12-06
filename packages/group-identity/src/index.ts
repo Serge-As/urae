@@ -1,6 +1,7 @@
 import type {Group, Id, RubricDefinition, WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 export interface GroupOperationalIdentityProfile {
   declarationDate?:string;
@@ -32,7 +33,7 @@ export interface GroupIdentityPassport {
 
 const MODULE='IDENTITY.GROUP_PASSPORT';
 const PROFILE_MODULE='IDENTITY.GROUP_PROFILE';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const encode=(bytes:Uint8Array)=>{
   const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   let value=0,bits=0,out='';

@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import {readLaunchPlan} from './launch-plans.js';
 
 const moduleId='MANAGER.BUSINESS_STUDIO',clean=(v:unknown,n=1600)=>String(v??'').trim().slice(0,n);
@@ -12,12 +12,12 @@ const people=(r:WorkspaceRecord)=>JSON.parse(String(r.data.participantsJson??'[]
 async function context(repo:PlatformRepository,kernel:PlatformKernel,groupId:string){
  const c=kernel.context.get(),g=await repo.getGroup(c.tenantId,groupId),members=(await repo.listMemberships(c.tenantId,groupId)).filter(m=>m.status==='active');
  if(!g||g.status!=='active'||!await repo.getUser(c.actorId)||g.createdBy!==c.actorId&&!members.some(m=>m.userId===c.actorId))throw Error('LAUNCH_PROGRAMME_NOT_FOUND');
- return{c,g,members,manager:g.createdBy===c.actorId||members.some(m=>m.userId===c.actorId&&m.roles.some(r=>['manager','admin','president','treasurer'].includes(r)))};
+ return{c,g,members,manager:g.createdBy===c.actorId||members.some(m=>m.userId===c.actorId&&hasManagerRole(m.roles))};
 }
 async function get(repo:PlatformRepository,kernel:PlatformKernel,id:string){
  const c=kernel.context.get(),r=await repo.getWorkspaceRecord(c.tenantId,id);if(!r||r.moduleId!==moduleId||r.data.businessKind!=='LAUNCH_PROGRAMME')throw Error('LAUNCH_PROGRAMME_NOT_FOUND');
  const access=await context(repo,kernel,String(r.groupId));if(r.createdBy!==c.actorId&&!people(r).some(p=>p.actorId===c.actorId&&p.state!=='LEFT'))throw Error('LAUNCH_PROGRAMME_NOT_FOUND');
- if(access.g.createdBy!==r.createdBy&&!access.members.some(m=>m.userId===r.createdBy&&m.roles.some(role=>['manager','admin','president','treasurer'].includes(role))))throw Error('LAUNCH_PROGRAMME_NOT_FOUND');
+ if(access.g.createdBy!==r.createdBy&&!access.members.some(m=>m.userId===r.createdBy&&hasManagerRole(m.roles)))throw Error('LAUNCH_PROGRAMME_NOT_FOUND');
  return{r,...access};
 }
 async function sharedProgress(repo:PlatformRepository,kernel:PlatformKernel,r:WorkspaceRecord,p:Participant){

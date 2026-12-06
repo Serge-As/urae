@@ -31,6 +31,58 @@ export interface ActorContext {
   requestId: Id;
 }
 
+export const BUREAU_MANAGER_ROLES = [
+  'founder',
+  'manager',
+  'admin',
+  'president',
+  'vice_president',
+  'treasurer',
+  'deputy_treasurer',
+  'secretary',
+  'deputy_secretary',
+  'auditor',
+  'censor',
+  'officer',
+  'bureau'
+] as const;
+
+const NORMALIZED_BUREAU_MANAGER_ROLES = new Set<string>([
+  ...BUREAU_MANAGER_ROLES,
+  'gestionnaire',
+  'fondateur',
+  'fondatrice',
+  'presidente',
+  'vice_presidente',
+  'tresorier',
+  'tresoriere',
+  'tresorier_adjoint',
+  'tresoriere_adjointe',
+  'secretaire',
+  'secretaire_general',
+  'secretaire_generale',
+  'secretaire_adjoint',
+  'secretaire_adjointe',
+  'censeur',
+  'commissaire',
+  'commissaire_au_compte',
+  'commissaire_aux_comptes',
+  'dirigeant',
+  'dirigeante',
+  'membre_du_bureau'
+]);
+
+export const normalizeRoleCode = (role: unknown): string =>
+  String(role ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+
+export const hasManagerRole = (roles?: readonly string[] | null): boolean =>
+  Boolean(roles?.some(role => NORMALIZED_BUREAU_MANAGER_ROLES.has(normalizeRoleCode(role))));
+
 export interface DomainEvent<T = unknown> {
   id: Id;
   type: string;

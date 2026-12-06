@@ -1,10 +1,10 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
 const MODEL='GROUP.MODEL_REGISTRY',CASE='GROUP.CASE_LAW';
-const managers=new Set(['founder','manager','admin','president','treasurer','secretary','auditor']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const str=(v:unknown,n=4000)=>String(v??'').trim().slice(0,n);
 const json=(v:unknown,max=80000)=>{const raw=typeof v==='string'?v:JSON.stringify(v??null);if(raw.length>max)throw Error('REGISTRY_PAYLOAD_TOO_LARGE');JSON.parse(raw);return raw;};

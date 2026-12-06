@@ -2,9 +2,9 @@ import type {Id,Membership,WorkspaceRecord,RubricDefinition,Money} from '../../c
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {LedgerService} from '../../domain/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 
-const MANAGERS=new Set(['founder','manager','admin','president','treasurer','auditor']);
+const MANAGERS={has:(r:string)=>hasManagerRole([r])};
 const RECAP_CONFIG='RECAP.GLOBAL.CONFIG',RECAP_OVERRIDE='RECAP.GLOBAL.OVERRIDE';
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,n=160)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,n);

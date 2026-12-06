@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole, BUREAU_MANAGER_ROLES} from '../../contracts/src/index.js';
 import * as experiment from './experiments.js';
 import * as jobs from './jobs.js';
 import * as acquisition from './acquisition.js';
@@ -12,7 +12,7 @@ import * as assemblies from './resource-assemblies.js';
 type BusinessKind='WORKSPACE'|'MANDATE'|'CLIENT'|'OFFER'|'REQUEST'|'QUOTE'|'ORDER'|'CONTRACT'|'INVOICE'|'EXPENSE'|'PAYMENT'|'REVENUE'|'TIME'|'COMMUNICATION'|'ACTION'|'SCENARIO';
 type Money={amount:number;currency:string};
 const now=()=>new Date().toISOString();
-const managerRoles=new Set(['founder','manager','admin','president','treasurer']);
+const managerRoles={has:(r:string)=>hasManagerRole([r])};
 const MANDATE_RIGHTS=new Set(['GROUP_ADVICE','MEETING_SUPPORT','DOCUMENT_SUPPORT','REPORTING','MEMBER_ADMIN_SUPPORT','PROCUREMENT_SUPPORT','BUSINESS_SUPPORT','TRAINING_SUPPORT','COMMUNICATION_SUPPORT']);
 type MandateApproval={actorId:Id;roles:string[];at:string};
 const int=(v:unknown,name:string,allowZero=true)=>{const n=Number(v);if(!Number.isSafeInteger(n)||n<(allowZero?0:1))throw new Error('INVALID_'+name.toUpperCase());return n;};
@@ -110,7 +110,7 @@ export class BusinessStudioService{
     const services=[...new Set(input.services.map(x=>x.trim()).filter(Boolean))];if(!services.length)throw new Error('MANDATE_SERVICES_REQUIRED');
     const rights=[...new Set((input.delegatedRights??[]).map(x=>x.trim().toUpperCase()).filter(Boolean))];if(!rights.length)throw new Error('MANDATE_RIGHTS_REQUIRED');for(const right of rights)if(!MANDATE_RIGHTS.has(right))throw new Error('INVALID_MANDATE_RIGHT');
     const delegateUserId=input.delegateUserId?.trim()??'';if(delegateUserId&&!await this.repo.getUser(delegateUserId))throw new Error('MANDATE_DELEGATE_NOT_FOUND');
-    const eligible=[...new Set((input.approvalsRequired??['founder','president','treasurer','manager']).map(x=>x.trim()).filter(Boolean))];for(const role of eligible)if(!managerRoles.has(role))throw new Error('INVALID_MANDATE_APPROVER_ROLE');
+    const eligible=[...new Set((input.approvalsRequired??[...BUREAU_MANAGER_ROLES]).map(x=>x.trim()).filter(Boolean))];for(const role of eligible)if(!managerRoles.has(role))throw new Error('INVALID_MANDATE_APPROVER_ROLE');
     const minimum=Math.max(1,int(input.minimumApprovals??1,'minimum_approvals',false));if(minimum>10)throw new Error('MANDATE_APPROVAL_QUORUM_TOO_HIGH');
     const record=await this.save('MANDATE','Mandat · '+g.name,{groupId:g.id,servicesJson:JSON.stringify(services),startsAt:starts.toISOString(),endsAt:input.endsAt?new Date(input.endsAt).toISOString():'',feeModel:input.feeModel,feeAmount:int(input.feeAmount??0,'fee_amount'),currency:input.currency??'XAF',approvalsRequiredJson:JSON.stringify(eligible),minimumApprovals:minimum,delegatedRightsJson:JSON.stringify(rights),delegateUserId:delegateUserId||null,approvalsJson:'[]',mandateState:'DRAFT',systemPermissionElevation:false,delegationModel:'BOUNDED_EXPLICIT_RIGHTS',delegationVersion:1});
     const ctx=this.kernel.context.get();await this.repo.saveAudit(this.kernel.audit.append({tenantId:ctx.tenantId,actorId:ctx.actorId,action:'MANAGEMENT_MANDATE_CREATED',targetType:'business_mandate',targetId:record.id,requestId:ctx.requestId,metadata:{groupId:g.id,minimumApprovals:minimum,delegatedRights:rights.join(','),delegateUserId:delegateUserId||null}}));return record;

@@ -1,7 +1,7 @@
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
 import type {WorkspaceRecord,Id} from '../../contracts/src/index.js';
-import {makeId} from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type {GroupEconomicProfile} from '../../economic-intelligence/src/index.js';
 
 export type ExternalProgramKind='PARTNER'|'NGO';
@@ -29,7 +29,7 @@ const ENROLLMENT_MODULE='PARTNERS.PROGRAM_ENROLLMENT';
 const SUPPORT_MODULE='PARTNERS.SUPPORT_ACTION';
 const FUNDING_MODULE='PARTNERS.FUNDING_EVIDENCE';
 const HANDOVER_MODULE='PARTNERS.HANDOVER_PLAN';
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const now=()=>new Date().toISOString();
 const clean=(v:unknown,max=500)=>String(v??'').trim().replace(/\s+/g,' ').slice(0,max);
 const strings=(xs:unknown,maxItems=30)=>Array.isArray(xs)?[...new Set(xs.map(x=>clean(x,120)).filter(Boolean))].slice(0,maxItems):[];

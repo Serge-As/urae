@@ -1,12 +1,12 @@
 import type { GovernanceKnowledgeClaim, Id, RubricDefinition, RubricFacets, RubricOperatingModel, RubricCyclePreview, LaunchRubricPlan, RubricPolicies } from '../../contracts/src/index.js';
 import {validateLaunchRubrics,simulateRubricPlan} from './launch-config.js';
-import { makeId } from '../../contracts/src/index.js';
+import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type { PlatformRepository } from '../../repositories/src/index.js';
 import { PlatformKernel } from '../../platform-kernel/src/index.js';
 import {projectTontineContribution} from './contribution-position.js';
 
 const now=()=>new Date().toISOString();
-const MANAGER_ROLES=new Set(['founder','manager','admin','president','treasurer']);
+const MANAGER_ROLES={has:(r:string)=>hasManagerRole([r])};
 const normalize=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const requireManager=async(repo:PlatformRepository,kernel:PlatformKernel,tenantId:Id,groupId:Id)=>{const ctx=kernel.context.get();if(ctx.tenantId!==tenantId)throw new Error('FORBIDDEN_SCOPE');const g=await repo.getGroup(tenantId,groupId);if(!g)throw new Error('GROUP_NOT_FOUND');if(g.createdBy===ctx.actorId)return;const m=(await repo.listMemberships(tenantId,groupId)).find(x=>x.userId===ctx.actorId&&x.status==='active');if(!m||!m.roles.some(r=>MANAGER_ROLES.has(r)))throw new Error('FORBIDDEN_SCOPE');};
 

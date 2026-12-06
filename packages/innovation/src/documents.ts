@@ -1,7 +1,8 @@
 import type {Id} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
-const roles=new Set(['founder','manager','admin','president','treasurer']);
+import {hasManagerRole} from '../../contracts/src/index.js';
+const roles={has:(r:string)=>hasManagerRole([r])};
 const normalize=(x:string)=>x.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 async function groupAccess(repo:PlatformRepository,kernel:PlatformKernel,groupId:Id){
   const ctx=kernel.context.get(),group=await repo.getGroup(ctx.tenantId,groupId);if(!group)throw Error('GROUP_NOT_FOUND');

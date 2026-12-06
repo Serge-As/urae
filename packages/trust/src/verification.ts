@@ -1,11 +1,12 @@
 import type {Id,WorkspaceRecord} from '../../contracts/src/index.js';
 import type {PlatformRepository} from '../../repositories/src/index.js';
 import type {PlatformKernel} from '../../platform-kernel/src/index.js';
+import {hasManagerRole} from '../../contracts/src/index.js';
 
 const MODULE='TRUST.VERIFICATION';
 const kinds=['IDENTITY_DOCUMENT_SEEN','REGISTRATION_DOCUMENT_SEEN','SKILL_DEMONSTRATED','STOCK_DECLARED','DELIVERY_CONFIRMED','MEMBERSHIP_CONFIRMED'] as const;
 export type AssertionKind=typeof kinds[number];
-const managers=new Set(['founder','manager','admin','president','treasurer']);
+const managers={has:(r:string)=>hasManagerRole([r])};
 const text=(v:unknown,max:number)=>String(v??'').trim().slice(0,max);
 const digest=async(v:string)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const encode=(v:unknown)=>btoa(JSON.stringify(v)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
