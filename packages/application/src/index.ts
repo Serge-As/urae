@@ -948,9 +948,14 @@ export class ConnectedApplication {
     }
     return{stored,applied};
   }
-  async syncEcoRelayFerry():Promise<{uploaded:number;downloaded:number;applied:number;skipped?:boolean}>{
+  async syncEcoRelayFerry(options:{opportunistic?:boolean}={}):Promise<{uploaded:number;downloaded:number;applied:number;skipped?:boolean}>{
     if(!this.activeGroupId||this.serverBudgetBlocked()||typeof navigator!=='undefined'&&navigator.onLine===false)return{uploaded:0,downloaded:0,applied:0,skipped:true};
-    const local=await this.ecoRelayFerryPackets(),knownPacketIds=local.map(x=>String(x.packetId)).slice(-500),uploads=local.filter(x=>!x.serverSyncedAt).slice(0,6).map(({serverSyncedAt,...x})=>x);
+    const local=await this.ecoRelayFerryPackets();
+    if(options.opportunistic&&!local.length){
+      const keys=await this.sovereign.relayKeys(this.tenantId,this.activeGroupId).catch(()=>[]);
+      if(!keys.length)return{uploaded:0,downloaded:0,applied:0,skipped:true};
+    }
+    const knownPacketIds=local.map(x=>String(x.packetId)).slice(-500),uploads=local.filter(x=>!x.serverSyncedAt).slice(0,6).map(({serverSyncedAt,...x})=>x);
     const result=await this.request<any>('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/relay/ferry-sync',{method:'POST',body:JSON.stringify({packets:uploads,knownPacketIds})});
     const accepted=new Set((result.acceptedIds??[]).map(String)),stamp=new Date().toISOString(),updated=local.map(x=>accepted.has(String(x.packetId))?{...x,serverSyncedAt:stamp}:x);
     await this.saveCached(this.relayFerryPath(this.activeGroupId),updated,'RELAY');const received=await this.receiveEcoRelayFerryPackets(Array.isArray(result.packets)?result.packets:[]);

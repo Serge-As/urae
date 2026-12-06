@@ -173,7 +173,7 @@ export function mountPersonalCockpitUI({app,getGroups,getMembers,getMeetings,nav
       for(const group of rotatingGroups){const button=el('button',String(group.name),'secondary');button.type='button';button.dataset.rotatingGroup=group.id;button.onclick=()=>void Promise.resolve(openGroupWorkspace?.(group.id)).catch(showError);directory.append(button);}
       associations.insertAdjacentElement('afterend',directory);
     }
-    void renderPulse();
+    const pulsePromise=renderPulse();
     if(!groupId){
       situation.append(el('p','Choisissez un groupe ou rejoignez-en un avec un code.','hint'),action('Choisir / rejoindre','discovery'));
       next.append(el('p','Aucun groupe actif : votre cockpit reste centré sur votre compte.','hint'));
@@ -184,6 +184,7 @@ export function mountPersonalCockpitUI({app,getGroups,getMembers,getMeetings,nav
       sell.type='button';
       sell.onclick=()=>window.dispatchEvent(new CustomEvent('eco:forum-opportunity-intent',{detail:{kind:'OFFER',title:'',body:''}}));
       spaces.append(sell,action(tr('Découvrir des communautés','Explore communities'),'ecosystem'));
+      await pulsePromise;
       return;
     }
     const active=forumGroups.find(g=>g.id===groupId);if(active)spaces.append(detail(active.name,'group',active.id));
@@ -243,6 +244,7 @@ export function mountPersonalCockpitUI({app,getGroups,getMembers,getMeetings,nav
     discover.type='button';discover.onclick=()=>navigate('ecosystem',{anchor:'valueNetworkOperational',force:true});buttons.append(discover);
     opportunities.append(buttons);spaces.append(opportunities);
     spaces.append(action('Découvrir d’autres groupes','discovery'),action('Communautés d’intérêt','ecosystem'));
+    await pulsePromise;
   };
   document.getElementById('ecoPulseRefreshBtn')?.addEventListener('click',()=>void renderPulse());
   return{refresh,refreshPulse:renderPulse,prepareNavigation,clearForContext,acceptInbox};

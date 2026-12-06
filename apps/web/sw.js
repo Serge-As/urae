@@ -203,16 +203,13 @@ self.addEventListener('install', event => {
         if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return null;
         return [path, await fetchReleaseAsset(path)];
       }));
-      let batchWrote = false;
-      for(const entry of fetched){
-        if(!entry)continue;
-        const [path, downloaded] = entry;
-        await safeCachePut(cache, path, downloaded.response);
-        if (downloaded.hash) manifestEntries[path] = downloaded.hash;
-        else if (!manifestEntries[path]) manifestEntries[path] = 'cached';
-        batchWrote = true;
-      }
-      if (batchWrote) {
+      const toStore = fetched.filter(Boolean);
+      if (toStore.length) {
+        await Promise.all(toStore.map(([path, downloaded]) => safeCachePut(cache, path, downloaded.response)));
+        for (const [path, downloaded] of toStore) {
+          if (downloaded.hash) manifestEntries[path] = downloaded.hash;
+          else if (!manifestEntries[path]) manifestEntries[path] = 'cached';
+        }
         await safeCachePut(cache, INSTALL_MANIFEST, new Response(JSON.stringify({cache:CACHE,entries:manifestEntries}), {
           headers:{'content-type':'application/json; charset=utf-8'}
         }));

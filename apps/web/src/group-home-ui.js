@@ -15,8 +15,8 @@ const td=text=>make('td','',String(text??'—'));
 export function mountGroupHomeUI({app,getGroups,getMembers,getMeetings,navigate,fmt,showError=console.error}){
   const root=byId('groupHomeContent');
   const scope=()=>JSON.stringify([app.currentTenant?.(),app.currentActor?.(),app.activeGroup()]);
-  let refreshToken=0;
-  const clearForContext=()=>{refreshToken++;root?.replaceChildren();root?.removeAttribute('aria-busy');};
+  let refreshToken=0,renderedScope='';
+  const clearForContext=()=>{refreshToken++;renderedScope='';root?.replaceChildren();root?.removeAttribute('aria-busy');};
   const action=(label,view,target,options={})=>{const b=make('button','secondary',label);b.type='button';b.onclick=()=>navigate(view,{anchor:target,force:true,...options});return b;};
   const balanceCard=(label,value)=>{const card=make('div','metric');card.append(make('span','',label));const strong=make('strong',Number(value)>=0?'safe':'error',fmt(Number(value)));card.append(strong);return card;};
   const projectionNotice=async paths=>{
@@ -35,10 +35,13 @@ export function mountGroupHomeUI({app,getGroups,getMembers,getMeetings,navigate,
   async function refresh(){
     if(!root)return;
     const token=++refreshToken,capturedScope=scope(),isCurrent=()=>token===refreshToken&&scope()===capturedScope;
-    root.replaceChildren();root.setAttribute('aria-busy','true');
     const group=getGroups().find(x=>x.id===app.activeGroup());
-    if(!group){root.removeAttribute('aria-busy');root.append(make('div','empty-state',t('Sélectionnez un groupe pour afficher son Accueil.','Select a group to show its Home.')));return;}
-    const loading=make('p','hint',t('Actualisation de la situation du groupe…','Updating the group overview…'));loading.setAttribute('role','status');root.append(loading);
+    if(!group){renderedScope='';root.replaceChildren();root.removeAttribute('aria-busy');root.append(make('div','empty-state',t('Sélectionnez un groupe pour afficher son Accueil.','Select a group to show its Home.')));return;}
+    root.setAttribute('aria-busy','true');
+    if(renderedScope!==capturedScope||!root.childElementCount){
+      root.replaceChildren();
+      const loading=make('p','hint',t('Actualisation de la situation du groupe…','Updating the group overview…'));loading.setAttribute('role','status');root.append(loading);
+    }
     const prioritiesPromise=app.inboxItems?.().catch(()=>null)??Promise.resolve(null),offersPromise=app.valueOffers?.().catch(()=>[])??Promise.resolve([]);
     const members=getMembers(),meetings=getMeetings(),[me,passport,profile]=await Promise.all([
       app.groupMe().catch(()=>({isManager:false,membership:null})),
@@ -269,7 +272,7 @@ export function mountGroupHomeUI({app,getGroups,getMembers,getMeetings,navigate,
     void offersPromise.then(offers=>{if(!isCurrent())return;const published=offers.filter(x=>String(x.data?.completionState??x.state??x.status).toUpperCase()==='PUBLISHED').slice(0,2);if(!published.length)return;const selected=make('div','group-home-live-offers');selected.append(make('h4','',t('Offres publiées à explorer','Published offers to explore')));for(const offer of published){const b=action(offer.title??t('Voir l’offre','View offer'),'ecosystem','valueNetworkOperational');b.append(make('small','',t('Offre publiée · conditions à vérifier auprès du porteur','Published offer · check terms with the provider')));selected.append(b);}doors.append(selected);});
     doors.append(doorGrid);surface.append(doors,timeline,identification);if(kitPanel)surface.append(kitPanel);
     surface.append(make('p','group-home-asof',t('Situation consultée le ','Viewed on ')+humanDateTime(now)+t(' · selon vos droits d’accès.',' · subject to your access rights.')));
-    root.replaceChildren(surface);root.removeAttribute('aria-busy');
+    renderedScope=capturedScope;root.replaceChildren(surface);root.removeAttribute('aria-busy');
   }
   return{refresh,clearForContext};
 }

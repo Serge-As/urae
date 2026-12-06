@@ -3204,6 +3204,8 @@ const refreshGroupContext = async (providedGroups) => {
     const active = Boolean(app.activeGroup());
     const targetView=activeViewName();
     let prefetchedGroupData=null,manage=false,personalDirectory;
+    personalDirectory=personalCockpitUI.prepareNavigation?.();
+    personalDirectory?.catch(()=>{});
 
     // Cache-first immediate render strictly for #view-sessions so opening Séances on 4G
     // shows synced local data immediately without touching #view-operations startup gating.
@@ -3257,7 +3259,7 @@ const refreshGroupContext = async (providedGroups) => {
     $('#noActiveGroupMembers').style.display = active ? 'none' : 'block';
     manage=active && isManager();
     if(!active){
-      personalDirectory=personalCockpitUI.prepareNavigation?.();personalDirectory?.catch(()=>{});void recoveryWorkspace.refresh().catch(fail);
+      void recoveryWorkspace.refresh().catch(fail);
       liveChannelPromise=refreshOptionalOfflineSafe('identity-live',()=>identityLiveUI.refresh());
       await Promise.all([
         refreshOptionalOfflineSafe('group-home',()=>groupHomeUI.refresh()),
@@ -3294,10 +3296,8 @@ const refreshGroupContext = async (providedGroups) => {
         if(manage)await renderLedger();
         else{receiptPositions=[];financialSheetEvents=[];financialPendingSheetEntries=[];financialCellVersions=new Map();$('#ledgerMetrics').replaceChildren();$('#receiptList').textContent='Votre relevé individuel est accessible depuis la liste des membres.';}
         if(active&&manage)ensureFinancialSnapshotPolling();
-        // Start Live channel and personal directory right after canonical matrices render,
+        // Start Live channel right after canonical matrices render,
         // without waiting on 20 hidden secondary views.
-        personalDirectory=personalCockpitUI.prepareNavigation?.();
-        personalDirectory?.catch(()=>{});
         void recoveryWorkspace.refresh().catch(fail);
         liveChannelPromise=refreshOptionalOfflineSafe('identity-live',()=>identityLiveUI.refresh());
         if(targetView==='sessions'){
@@ -3324,10 +3324,10 @@ const refreshGroupContext = async (providedGroups) => {
     }finally{if(stagedGroupRender===stagedContext)stagedGroupRender=null;}
     if(requestedDashboardScope!==dashboardScope())return;
     hydratedDashboardScope=requestedDashboardScope;
-    emitCoreReady();
 
-    // Phase 2: bounded cross-view startup hooks (max 3 concurrent so sockets stay free for user actions).
+    // Phase 2: bounded cross-view startup hooks (max 4 concurrent so startup completes in one burst without idle gaps while keeping sockets free for user actions).
     // founder-control and trash wait for inbox so late startup tail ordering remains deterministic.
+    void refreshOptionalOfflineSafe('sovereign-offline',()=>sovereignOfflineUI.refresh());
     const inboxPromise=refreshOptionalOfflineSafe('inbox',renderInbox);
     const tailWork=inboxPromise.then(()=>runBounded([
       ()=>refreshOptionalOfflineSafe('founder-control',()=>founderControlUI.refresh()),
@@ -3335,22 +3335,21 @@ const refreshGroupContext = async (providedGroups) => {
     ],2));
     const phase2Factories=[
       ()=>inboxPromise,
-      targetView!=='dashboard'?()=>refreshOptionalOfflineSafe('group-home',()=>groupHomeUI.refresh()):()=>Promise.resolve(),
-      targetView!=='dashboard'?()=>refreshOptionalOfflineSafe('role-dashboards',()=>roleDashboardsUI.refresh()):()=>Promise.resolve(),
-      (!active||manage)?()=>refreshOptionalOfflineSafe('applications',renderApplications):()=>Promise.resolve().then(()=>{$('#applicationsBox').textContent='Les candidatures sont gérées par les responsables du groupe.';}),
+      ()=>refreshOptionalOfflineSafe('personal-cockpit',()=>personalCockpitUI.refresh(personalDirectory)),
       ()=>refreshOptionalOfflineSafe('universe',renderUniverse),
       !active?()=>refreshOptionalOfflineSafe('completion',()=>completionUI.refresh()):()=>Promise.resolve(),
+      (!active||manage)?()=>refreshOptionalOfflineSafe('applications',renderApplications):()=>Promise.resolve().then(()=>{$('#applicationsBox').textContent='Les candidatures sont gérées par les responsables du groupe.';}),
       ()=>refreshOptionalOfflineSafe('advanced',()=>advancedUI.refresh()),
-      ()=>refreshOptionalOfflineSafe('sovereign-offline',()=>sovereignOfflineUI.refresh()),
       ()=>refreshOptionalOfflineSafe('financial-alerts',renderFinancialAlerts),
       ()=>refreshOptionalOfflineSafe('urgent-notifications',renderUrgentNotifications),
       ()=>refreshOptionalOfflineSafe('notification-center',()=>renderNotificationCenter({background:true})),
-      ()=>refreshOptionalOfflineSafe('personal-cockpit',()=>personalCockpitUI.refresh(personalDirectory)),
-      targetView==='ecosystem'&&document.getElementById('personalShopsPanel')?.open?()=>refreshOptionalOfflineSafe('personal-shops',()=>refreshPersonalShops?.()):()=>Promise.resolve(),
+      targetView!=='dashboard'?()=>refreshOptionalOfflineSafe('group-home',()=>groupHomeUI.refresh()):()=>Promise.resolve(),
+      targetView!=='dashboard'?()=>refreshOptionalOfflineSafe('role-dashboards',()=>roleDashboardsUI.refresh()):()=>Promise.resolve(),
+      ()=>document.getElementById('personalShopsPanel')?.open?refreshOptionalOfflineSafe('personal-shops',()=>refreshPersonalShops?.()):Promise.resolve(),
       targetView==='recap'&&requestedGroup===app.activeGroup()?()=>refreshOptionalOfflineSafe('recap',()=>recapUI.refresh()):()=>Promise.resolve(),
       ()=>tailWork
     ];
-    pendingBackgroundHydration=runBounded(phase2Factories,2,{yieldToCritical:true});
+    pendingBackgroundHydration=runBounded(phase2Factories,4,{yieldToCritical:true});
 };
 const refreshAll = async (providedGroups) => { await refreshGroupContext(providedGroups); renderOutbox(); renderCompatibility(); renderKernel(); renderModules(); renderEcosystemHighlights(); renderDomainHubs(); await detailUI.openFromLocation?.(); };
 const openEcoShareIntent=async intent=>{
@@ -3911,7 +3910,7 @@ const resumeOnline=({forceConfrontation=false,relayFerry=false}={})=>{
         // tabs or focused another cell while the server was answering.
         renderOutbox();renderConnectivity();renderPersistedFinancialConflicts();
         // Relay ferry follows critical financial ACK and is awaited here so network-idle waits remain deterministic.
-        if(relayFerry)await app.syncEcoRelayFerry?.().then(result=>{
+        if(relayFerry)await app.syncEcoRelayFerry?.({opportunistic:true}).then(result=>{
           if(result&&(Number(result.downloaded??0)>0||Number(result.applied??0)>0))window.dispatchEvent(new CustomEvent('eco:manager-relay-updated',{detail:{groupId:app.activeGroup?.(),ferry:true,...result}}));
         }).catch(()=>{});
     }catch(error){networkRecoveryNeeded=true;console.info('Online resume deferred',error);}})().finally(()=>{
@@ -4079,6 +4078,8 @@ async function start() {
             }
             try{renderOutbox();renderCompatibility();renderKernel();renderModules();renderEcosystemHighlights();renderDomainHubs();}catch{}
           }finally{if(stagedGroupRender===offlineStage)stagedGroupRender=null;}
+          hydratedDashboardScope=dashboardScope();
+          try{await Promise.all([refreshOptionalOfflineSafe('group-home',()=>groupHomeUI.refresh()),refreshOptionalOfflineSafe('role-dashboards',()=>roleDashboardsUI.refresh())]);}catch{}
           try{const catalog=await app.productCatalog();modules=catalog.capabilities;populateWorkspaceModules();renderModules();renderLotFilters();renderEcosystemHighlights();renderDomainHubs();}catch{}
           const requested=history.state?.ecoNav?.view?history.state.ecoNav:startupNavState??readPersistedNavState();
           if(requested?.view&&startupInteractionRevision===navigationInteractionRevision)showView(requested.view,requested);
@@ -4122,13 +4123,14 @@ async function start() {
         settleStartup();
         const requested=history.state?.ecoNav?.view?history.state.ecoNav:startupNavState??readPersistedNavState();
         if(requested?.view&&startupInteractionRevision===navigationInteractionRevision)showView(requested.view,requested);
-        await refreshAll(boot?.groups);emitCoreReady();bootStage('READY');void ensureCurrentServiceWorker();
+        await refreshAll(boot?.groups);bootStage('READY');void ensureCurrentServiceWorker();
         if(requested?.view&&startupInteractionRevision===navigationInteractionRevision)showView(requested.view,requested);
         renderPersistedFinancialConflicts();startupNavState=null;
         if(shareIntent)await refreshOptionalOfflineSafe('share-intent',()=>openEcoShareIntent(shareIntent));
         governedGroupUI.openLinkIfPresent?.();
         if(pendingBackgroundHydration)await pendingBackgroundHydration;
         await refreshOptionalOfflineSafe('workspaces',loadWorkspaces);
+        emitCoreReady();
     }
     catch (e) {
         if(e instanceof Error&&e.message==='NETWORK_UNAVAILABLE'){

@@ -3,7 +3,7 @@ const en=()=>byId<HTMLSelectElement>('languageSelect')?.value==='en';
 const tr=(fr:string,eng:string)=>en()?eng:fr;
 const groupId=()=>byId<HTMLSelectElement>('activeGroupSelect')?.value||(()=>{try{return localStorage.getItem('tontine.activeGroupId')??'';}catch{return '';}})();
 const money=(n:number)=>new Intl.NumberFormat(en()?'en-CM':'fr-CM',{maximumFractionDigits:0}).format(n)+' F CFA';
-async function getExpenses(){const group=groupId();if(!group)return[];const res=await fetch(`/api/v1/groups/${encodeURIComponent(group)}/expenses`,{headers:{'accept-language':en()?'en':'fr','x-active-group-id':group}});if(!res.ok)return[];return await res.json() as any[];}
+async function getExpenses(){const group=groupId();if(!group)return[];const scope=(()=>{try{return sessionStorage.getItem('eco.window.session.v1')??'';}catch{return '';}})();const res=await fetch(`/api/v1/groups/${encodeURIComponent(group)}/expenses`,{headers:{'accept-language':en()?'en':'fr','x-active-group-id':group,...(scope?{'x-eco-window-id':scope}:{})}});if(!res.ok){await res.text().catch(()=>{});return[];}return await res.json() as any[];}
 
 let recapBusy=false,detailBusy=false;
 async function renderRecapExpenses(){
