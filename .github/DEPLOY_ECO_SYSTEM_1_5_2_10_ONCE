@@ -1,6 +1,6 @@
 Eco-System sessions and onboarding release authorized by founder
 release: 1.5.2.45-fiscalibre-host
-date: 2026-12-06
+date: 2026-12-07
 mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
 baseline_source: 0de8b553382c03bad43444c7213bb2ef0346e318

@@ -3324,6 +3324,7 @@ const refreshGroupContext = async (providedGroups) => {
     }finally{if(stagedGroupRender===stagedContext)stagedGroupRender=null;}
     if(requestedDashboardScope!==dashboardScope())return;
     hydratedDashboardScope=requestedDashboardScope;
+    emitCoreReady();
 
     // Phase 2: bounded cross-view startup hooks (max 4 concurrent so startup completes in one burst without idle gaps while keeping sockets free for user actions).
     // founder-control and trash wait for inbox so late startup tail ordering remains deterministic.
@@ -4123,14 +4124,13 @@ async function start() {
         settleStartup();
         const requested=history.state?.ecoNav?.view?history.state.ecoNav:startupNavState??readPersistedNavState();
         if(requested?.view&&startupInteractionRevision===navigationInteractionRevision)showView(requested.view,requested);
-        await refreshAll(boot?.groups);bootStage('READY');void ensureCurrentServiceWorker();
+        await refreshAll(boot?.groups);emitCoreReady();bootStage('READY');void ensureCurrentServiceWorker();
         if(requested?.view&&startupInteractionRevision===navigationInteractionRevision)showView(requested.view,requested);
         renderPersistedFinancialConflicts();startupNavState=null;
         if(shareIntent)await refreshOptionalOfflineSafe('share-intent',()=>openEcoShareIntent(shareIntent));
         governedGroupUI.openLinkIfPresent?.();
         if(pendingBackgroundHydration)await pendingBackgroundHydration;
         await refreshOptionalOfflineSafe('workspaces',loadWorkspaces);
-        emitCoreReady();
     }
     catch (e) {
         if(e instanceof Error&&e.message==='NETWORK_UNAVAILABLE'){
