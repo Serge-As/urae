@@ -49,6 +49,9 @@ export function mountGroupOnboardingIntake({
       return createEmptyDraft();
     }
   };
+  let currentScope = scopeKey();
+  let lastCommitMessage = '';
+  let lastCommitGroupId = '';
   let draft = loadDraft();
   const saveDraft = () => {
     try { localStorage.setItem(scopeKey(), JSON.stringify(draft)); } catch {}
@@ -122,6 +125,8 @@ export function mountGroupOnboardingIntake({
   commitSlot.id = 'onboardingCommitHost';
 
   const mergeBatchIntoDraft = (batch, sourceLabel) => {
+    lastCommitMessage = '';
+    lastCommitGroupId = '';
     draft.sources = [...new Set([...(draft.sources || []), sourceLabel])];
     const memberByKey = new Map((draft.members || []).map(m => [m.key, m]));
     for (const m of batch.members || []) {
@@ -311,6 +316,8 @@ export function mountGroupOnboardingIntake({
     const resetBtn = el('button', tx('Vider ce brouillon importé', 'Clear imported draft'), 'link-btn');
     resetBtn.type = 'button';
     resetBtn.onclick = () => {
+      lastCommitMessage = '';
+      lastCommitGroupId = '';
       draft = createEmptyDraft();
       renderPreview();
     };
@@ -322,7 +329,8 @@ export function mountGroupOnboardingIntake({
     commitBtn.type = 'button';
     commitBtn.id = 'onboardingCommitGroupBtn';
     commitBtn.disabled = !activeGroupId;
-    const commitStatus = el('p', activeGroupId ? tx('Prêt à transférer de façon idempotente dans le groupe sélectionné.', 'Ready for idempotent canonical transfer into active group.') : tx('Créez ou sélectionnez d’abord un groupe cible pour activer le transfert des séances.', 'Create or select a target group first to transfer sessions.'), 'hint');
+    const defaultStatusText = activeGroupId ? tx('Prêt à transférer de façon idempotente dans le groupe sélectionné.', 'Ready for idempotent canonical transfer into active group.') : tx('Créez ou sélectionnez d’abord un groupe cible pour activer le transfert des séances.', 'Create or select a target group first to transfer sessions.');
+    const commitStatus = el('p', (lastCommitMessage && lastCommitGroupId === String(activeGroupId || '')) ? lastCommitMessage : defaultStatusText, 'hint');
     commitBtn.onclick = async () => {
       if (!app?.activeGroup?.()) return;
       commitBtn.disabled = true;
@@ -334,6 +342,8 @@ export function mountGroupOnboardingIntake({
           `Transfert réussi : ${result.createdMembers} membre(s), ${result.openedMeetings} séance(s), ${result.appliedCells} saisie(s).`,
           `Transfer complete: ${result.createdMembers} member(s), ${result.openedMeetings} session(s), ${result.appliedCells} cell(s).`
         );
+        lastCommitMessage = commitStatus.textContent;
+        lastCommitGroupId = String(app?.activeGroup?.() || '');
         toast(commitStatus.textContent);
         window.dispatchEvent(new CustomEvent('eco:onboarding-committed', { detail: result }));
       } catch (err) {
@@ -474,11 +484,21 @@ export function mountGroupOnboardingIntake({
 
   return {
     getDraft: () => draft,
-    setDraft: next => { draft = next; renderPreview(); },
+    setDraft: next => { lastCommitMessage = ''; lastCommitGroupId = ''; draft = next; renderPreview(); },
     openWhatsapp: () => showSubPanel('wa'),
     openRegister: () => showSubPanel('reg'),
     openVoice: () => showSubPanel('voice'),
     getCommitSlot: () => commitSlot,
+    syncContext: () => {
+      const nextScope = scopeKey();
+      if (nextScope !== currentScope) {
+        currentScope = nextScope;
+        lastCommitMessage = '';
+        lastCommitGroupId = '';
+        draft = loadDraft();
+      }
+      renderPreview();
+    },
     refresh: renderPreview
   };
 }

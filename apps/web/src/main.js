@@ -691,6 +691,7 @@ const renderGroupSelector = () => {
         sel.append(o);
     }
     sel.value = app.activeGroup() ?? '';
+    if (typeof launchStudio !== 'undefined') launchStudio?.refreshGroups?.();
 };
 let stagedGroupRender = null;
 const renderGroups = async (providedGroups) => {
@@ -1156,7 +1157,8 @@ const showOfflineFinancialConfrontation=preview=>new Promise(resolve=>{
   for(const [value,label] of [[rows.length,tx('modification(s)','change(s)')],[divergent,tx('divergence(s)','difference(s)')],[changed,tx('valeur(s) distante(s) modifiée(s)','server value(s) changed')]]){
     const metric=document.createElement('div');metric.innerHTML='<strong>'+String(value)+'</strong><span>'+label+'</span>';stats.append(metric);
   }
-  head.append(title,stats);dialog.append(head);
+  const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.className='ghost offline-confrontation-close';closeBtn.textContent='✕';closeBtn.setAttribute('aria-label',tx('Fermer et décider plus tard','Close and decide later'));
+  head.append(title,stats,closeBtn);dialog.append(head);
 
   const toolbar=document.createElement('div');toolbar.className='offline-confrontation-toolbar';
   const applyAll=document.createElement('button');applyAll.type='button';applyAll.className='primary';applyAll.textContent=tx('Appliquer toutes mes modifications','Apply all my changes');
@@ -1175,7 +1177,12 @@ const showOfflineFinancialConfrontation=preview=>new Promise(resolve=>{
     if(row.sameAmount)value='APPLY_LOCAL';
     decisions.set(row.outboxId,value);
     const pair=decisionButtons.get(row.outboxId);
-    if(pair){pair.apply.classList.toggle('active',value==='APPLY_LOCAL');pair.keep.classList.toggle('active',value==='KEEP_SERVER');}
+    if(pair){
+      pair.apply.classList.toggle('active',value==='APPLY_LOCAL');
+      pair.keep.classList.toggle('active',value==='KEEP_SERVER');
+      pair.apply.setAttribute('aria-pressed',String(value==='APPLY_LOCAL'));
+      pair.keep.setAttribute('aria-pressed',String(value==='KEEP_SERVER'));
+    }
     updateConfirm();
   };
   const bulk=(meetingId,value)=>{for(const row of rows.filter(x=>String(x.meetingId)===String(meetingId)))setDecision(row,value);};
@@ -1233,10 +1240,19 @@ const showOfflineFinancialConfrontation=preview=>new Promise(resolve=>{
     confirm.disabled=left>0;confirm.textContent=left?tx('Décidez encore '+left+' ligne(s)','Decide '+left+' more row(s)'):tx('Valider et synchroniser','Confirm and sync');
     unresolved.textContent=left?tx(left+' divergence(s) à décider.',''+left+' difference(s) still need a decision.'):'';
   };
-  applyAll.onclick=()=>{for(const row of rows)setDecision(row,'APPLY_LOCAL');};
-  keepAll.onclick=()=>{for(const row of rows)setDecision(row,row.sameAmount?'APPLY_LOCAL':'KEEP_SERVER');};
+  applyAll.onclick=()=>{
+    for(const row of rows)setDecision(row,'APPLY_LOCAL');
+    unresolved.textContent=tx('Choix prêts · cliquez sur « Valider et synchroniser » pour enregistrer et fermer.','Choices ready · click “Confirm and sync” to save and close.');
+    confirm.focus?.({preventScroll:true});
+  };
+  keepAll.onclick=()=>{
+    for(const row of rows)setDecision(row,row.sameAmount?'APPLY_LOCAL':'KEEP_SERVER');
+    unresolved.textContent=tx('Choix prêts · cliquez sur « Valider et synchroniser » pour enregistrer et fermer.','Choices ready · click “Confirm and sync” to save and close.');
+    confirm.focus?.({preventScroll:true});
+  };
   const defer=()=>{dialog.close();dialog.remove();resolve(null);};
   later.onclick=defer;
+  closeBtn.onclick=defer;
   dialog.addEventListener('cancel',event=>{event.preventDefault();defer();});
   confirm.onclick=()=>{
     const keepServerIds=rows.filter(row=>decisions.get(row.outboxId)==='KEEP_SERVER').map(row=>row.outboxId);
@@ -1261,18 +1277,24 @@ const reviewOfflineFinancialBacklog=async(force=false)=>{
   const decision=await showOfflineFinancialConfrontation(preview);
   if(String(app.activeGroup())!==reviewGroup)return false;
   if(!decision){offlineConfrontationDeferred=true;return false;}
-  const retained=await app.resolveOfflineFinancialConfrontation(preview,decision);
-  financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));
-  for(const row of retained){
-    const key=financialCellKey(row.membershipId,row.rubricId,row.meetingId);
-    financialOptimisticValues.delete(key);forgetConfirmedCell(key);
-    rememberConfirmedCell(key,{...row,amount:row.retainedAmount,cellVersion:row.retainedVersion});
-    patchFinancialDomCell({...row,amount:row.retainedAmount,cellVersion:row.retainedVersion,preservePending:false});
-    setCellSyncedState(row);
-    window.dispatchEvent(new CustomEvent('eco:financial-data-changed',{detail:{...row,amount:row.retainedAmount,soft:true,reviewed:true}}));
+  try{
+    const retained=await app.resolveOfflineFinancialConfrontation(preview,decision);
+    financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));
+    for(const row of retained){
+      const key=financialCellKey(row.membershipId,row.rubricId,row.meetingId);
+      financialOptimisticValues.delete(key);forgetConfirmedCell(key);
+      rememberConfirmedCell(key,{...row,amount:row.retainedAmount,cellVersion:row.retainedVersion});
+      patchFinancialDomCell({...row,amount:row.retainedAmount,cellVersion:row.retainedVersion,preservePending:false});
+      setCellSyncedState(row);
+      window.dispatchEvent(new CustomEvent('eco:financial-data-changed',{detail:{...row,amount:row.retainedAmount,soft:true,reviewed:true}}));
+    }
+    offlineConfrontationDeferred=false;renderOutbox();
+    return true;
+  }catch(error){
+    offlineConfrontationDeferred=true;
+    fail(error);
+    return false;
   }
-  offlineConfrontationDeferred=false;renderOutbox();
-  return true;
 };
 const markCriticalFinancialConflict=detail=>{
   const membershipId=String(detail.membershipId??''),rubricId=String(detail.rubricId??''),meetingId=String(detail.meetingId??'');
@@ -3372,6 +3394,7 @@ const openEcoShareIntent=async intent=>{
 };
 $('#activeGroupSelect').addEventListener('change', async (e) => { const id = e.target.value; app.selectGroup(id || undefined); try {
     await refreshGroupContext();
+    launchStudio?.refreshGroups?.();
     toast(id ? 'Groupe actif changé.' : 'Aucun groupe actif.');
 }
 catch (err) {
@@ -3990,8 +4013,18 @@ const showIosInstallGuide=()=>{
     const close=document.createElement('button');close.type='button';close.className='primary';close.textContent=tx('J’ai compris','Got it');close.onclick=()=>dialog.close();
     dialog.append(h,p,note,close);document.body.append(dialog);dialog.showModal();
 };
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstallPrompt = e; $('#installBtn').hidden = false; });
+const showGenericInstallGuide=()=>{
+    document.getElementById('genericInstallGuide')?.remove();
+    const dialog=document.createElement('dialog');dialog.id='genericInstallGuide';dialog.className='ios-install-guide';
+    const h=document.createElement('h2');h.textContent=tx('Installer Eco-System sur votre appareil','Install Eco-System on your device');
+    const p=document.createElement('p');p.textContent=tx('Dans le menu du navigateur (⋮ ou ☰), touchez « Installer l’application » ou « Ajouter à l’écran d’accueil » pour ouvrir Eco-System comme une application et conserver vos données hors ligne.','In the browser menu (⋮ or ☰), tap “Install app” or “Add to Home Screen” to run Eco-System like an app with offline cache.');
+    const note=document.createElement('p');note.className='hint';note.textContent=tx('Sur Chrome ou Edge Android/PC, le bouton d’installation directe apparaît aussi dans la barre d’adresse.','On Chrome or Edge for Android/PC, the direct install icon also appears in the address bar.');
+    const close=document.createElement('button');close.type='button';close.className='primary';close.textContent=tx('J’ai compris','Got it');close.onclick=()=>dialog.close();
+    dialog.append(h,p,note,close);document.body.append(dialog);dialog.showModal();
+};
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstallPrompt = e; $('#installBtn').hidden = false; $('#installBtn').textContent=tx('Installer l’application','Install app'); });
 if(iosLike()&&!standaloneMode()){$('#installBtn').hidden=false;$('#installBtn').textContent=tx('Installer sur iPhone / iPad','Install on iPhone / iPad');}
+else if(!standaloneMode()&&/Android/i.test(navigator.userAgent)){$('#installBtn').hidden=false;$('#installBtn').textContent=tx('Installer l’application','Install app');}
 $('#installBtn').addEventListener('click', async () => {
     if (deferredInstallPrompt) {
         await deferredInstallPrompt.prompt();
@@ -3999,7 +4032,8 @@ $('#installBtn').addEventListener('click', async () => {
         $('#installBtn').hidden = true;
         return;
     }
-    if(iosLike()&&!standaloneMode())showIosInstallGuide();
+    if(iosLike()&&!standaloneMode()){showIosInstallGuide();return;}
+    if(!standaloneMode())showGenericInstallGuide();
 });
 let swRegistrationPromise=null;
 async function ensureCurrentServiceWorker(){

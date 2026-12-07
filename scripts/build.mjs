@@ -23,6 +23,8 @@ for (const classic of ['startup-guard.js', 'nomodule-fallback.js']) {
   await cp(path.join('apps/web/src', classic), path.join('.build/apps/web/src', classic));
   await cp(path.join('apps/web/src', classic), path.join('.build/src', classic));
 }
+await cp('apps/web/icons','.build/apps/web/icons',{recursive:true});
+await cp('apps/web/icons','.build/icons',{recursive:true});
 await cp('apps/web/vendor/documents','.build/vendor/documents',{recursive:true});
 await cp('apps/web/vendor/voice','.build/vendor/voice',{recursive:true});
 await cp('apps/web/sw.js', '.build/apps/web/sw.js');

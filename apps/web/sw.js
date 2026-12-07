@@ -87,6 +87,7 @@ const OPTIONAL_SHELL = [
   '/src/group-learning-registry-ui.js',
   '/src/role-directory-talent-ui.js', '/src/geolocation.js',
   '/src/onboarding-media-store.js', '/src/register-capture-ui.js', '/src/voice-onboarding-ui.js', '/src/group-onboarding-intake.js',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-512-maskable.png', '/icons/apple-touch-icon.png',
   '/packages/rubrics/src/launch-config.js', '/packages/rubrics/src/index.js',
   '/packages/imports/src/index.js', '/packages/voice-commands/src/index.js',
   '/packages/completion/src/index.js', '/packages/module-registry/src/index.js',
@@ -122,6 +123,18 @@ const pruneObsoleteCachesForQuota = async () => {
   return deletedAny;
 };
 
+const stripRedirect = async (res, preBytes) => {
+  if (!res || !res.redirected) return res;
+  const body = preBytes !== undefined ? preBytes : await res.clone().arrayBuffer();
+  const headers = typeof Headers === 'function' ? new Headers(res.headers) : undefined;
+  if (headers) headers.delete('location');
+  return new Response(body, {
+    status: res.status || 200,
+    statusText: res.statusText || 'OK',
+    ...(headers ? { headers } : {})
+  });
+};
+
 const safeCachePut = async (cache, key, response) => {
   try {
     await cache.put(key, response.clone());
@@ -151,7 +164,8 @@ const fetchReleaseAsset = async path => {
   const bytes=await response.clone().arrayBuffer(),expected=GENERATED_ASSET_HASHES[assetPath];
   const hash=await computeSha256Hex(bytes);
   if(expected&&hash&&hash!==expected)throw new Error('RELEASE_ASSET_INTEGRITY:'+path);
-  return { response, hash };
+  const cleanResponse = await stripRedirect(response, bytes);
+  return { response: cleanResponse, hash };
   })();
   // Bound the WHOLE body, not just response headers. A 2G download needs a
   // longer window; abandoning a candidate never touches the installed release.
@@ -173,7 +187,7 @@ const readInstallManifest = async cache => {
 const verifiedCachedAsset = async (cache, path, manifestEntries) => {
   try {
     const cached = await cache.match(path);
-    if (!cached) return false;
+    if (!cached || cached.redirected) return false;
     const assetPath = new URL(path, self.location.origin).pathname;
     const expected = GENERATED_ASSET_HASHES[assetPath] || manifestEntries[path] || '';
     if (!expected) return true;
@@ -247,6 +261,12 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     if (!await cache.match(RELEASE_READY)) throw new Error('RELEASE_NOT_READY');
+    try {
+      for (const p of ['/index.html', '/']) {
+        const existing = await cache.match(p);
+        if (existing && existing.redirected) await safeCachePut(cache, p, await stripRedirect(existing));
+      }
+    } catch (_) {}
     await self.clients.claim();
     const names = await caches.keys();
     // Keep one known previous coherent release for operator rollback/recovery.
@@ -308,8 +328,8 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
 
-  // Fiscalibre is served behind its own access gate; never replace it with the Eco shell or cache private pages.
-  if(url.pathname==='/fiscalibre'||url.pathname.startsWith('/fiscalibre/')){event.respondWith(fetch(event.request,{cache:'no-store'}));return;}
+  // Fiscalibre is served behind its own access gate; let the browser fetch directly without SW interception.
+  if(url.pathname==='/fiscalibre'||url.pathname.startsWith('/fiscalibre/'))return;
 
   // Downloaded only through the explicit voice installer. This independent,
   // model-only cache is never part of the initial shell or financial outbox.
@@ -318,8 +338,9 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // API reads are handled by the application snapshot layer.
-  if (url.pathname.startsWith('/api/') || url.pathname === '/health') { event.respondWith(fetch(event.request)); return; }
+  if (url.pathname === '/health') return;
+  // API reads are handled by the application snapshot layer and never cached by the SW.
+  if (url.pathname.startsWith('/api/')) { event.respondWith(fetch(event.request)); return; }
 
   // The coherent installed shell is the navigation source of truth. Returning
   // it immediately makes F5/reload deterministic while fully offline instead of
@@ -330,7 +351,8 @@ self.addEventListener('fetch', event => {
       try {
         const cache = await caches.open(CACHE);
         const ready = await cache.match(RELEASE_READY);
-        const cached = ready && (await cache.match('/index.html') || await cache.match('/'));
+        const rawCached = ready && (await cache.match('/index.html') || await cache.match('/'));
+        const cached = rawCached ? await stripRedirect(rawCached) : null;
         if (cached) return cached;
       } catch (_) {
         // CacheStorage failures must not reject respondWith (Chromium ERR_FAILED).
@@ -338,7 +360,7 @@ self.addEventListener('fetch', event => {
       }
       try {
         const fresh = await fetch(event.request, { cache:'no-store' });
-        if (fresh && fresh.ok) return fresh;
+        if (fresh && fresh.ok) return await stripRedirect(fresh);
       } catch (_) {}
       return new Response('<!doctype html><meta charset="utf-8"><title>Eco-System</title><h1>Eco-System</h1><p>Eco-System doit être installé ou transféré sur cet appareil avant une toute première utilisation sans Internet.</p>', {
         status:503, headers:{'content-type':'text/html; charset=utf-8'}
@@ -351,8 +373,10 @@ self.addEventListener('fetch', event => {
   // immutable for the lifetime of this worker: there is no background refresh
   // into an active release cache.
   event.respondWith((async () => {
-    const cached = await cachedShell(event.request);
-    if (cached) return cached;
+    try {
+      const cached = await cachedShell(event.request);
+      if (cached) return await stripRedirect(cached);
+    } catch (_) {}
 
     // Never fetch an unknown query-version of a declared shell asset from
     // network: that would load a different JS version into the offline release.

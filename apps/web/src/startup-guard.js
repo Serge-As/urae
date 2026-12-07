@@ -63,6 +63,21 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  function repairCache() {
+    var finish = function () { location.reload(); };
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          var tasks = [];
+          for (var i = 0; i < regs.length; i++) tasks.push(regs[i].unregister());
+          return Promise.all(tasks);
+        }).then(finish, finish);
+        return;
+      }
+    } catch (e) {}
+    finish();
+  }
+
   function recover() {
     if (settled) return;
     var screen = document.getElementById('sessionRestoreScreen');
@@ -91,12 +106,18 @@
       retry.className = 'primary';
       retry.textContent = tx('Réessayer le démarrage', 'Retry startup');
       retry.onclick = function () { location.reload(); };
+      var repair = document.createElement('button');
+      repair.type = 'button';
+      repair.id = 'repairOfflineCacheBtn';
+      repair.textContent = tx('Réparer le cache hors ligne (données conservées)', 'Repair offline cache (data preserved)');
+      repair.onclick = repairCache;
       var diag = document.createElement('button');
       diag.type = 'button';
       diag.textContent = tx('Télécharger le diagnostic', 'Download diagnostics');
       diag.onclick = download;
       controls.appendChild(detail);
       controls.appendChild(retry);
+      controls.appendChild(repair);
       controls.appendChild(diag);
       card.appendChild(controls);
     }

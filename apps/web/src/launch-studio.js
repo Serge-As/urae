@@ -10,6 +10,7 @@ const option=(value,label)=>{const o=document.createElement('option');o.value=va
 export function mountLaunchStudio({app,getGroups,getRubrics,getEditors,restoreEditors,resumeCreation,addRubric,invalidate,toast,showError}){
   let step=1;
   let guide=null;
+  let intake=null;
   const fingerprints=new Set();
   const panels=[...document.querySelectorAll('[data-launch-step]')];
   const indicators=[...document.querySelectorAll('[data-launch-indicator]')];
@@ -45,10 +46,11 @@ export function mountLaunchStudio({app,getGroups,getRubrics,getEditors,restoreEd
   };
 
   const refreshGroups=()=>{
-    const select=byId('sourceGroupId');if(!select)return;const previous=select.value;select.replaceChildren();
+    const select=byId('sourceGroupId');if(select){const previous=select.value;select.replaceChildren();
     select.append(option('','Choisir la tontine enregistrée'));
     for(const group of getGroups().filter(g=>['rotating_tontine','in_kind_tontine','hybrid'].includes(g.kind)))select.append(option(group.id,group.name));
-    if([...select.options].some(o=>o.value===previous))select.value=previous;
+    if([...select.options].some(o=>o.value===previous))select.value=previous;}
+    intake?.syncContext?.();
   };
 
   const communication=()=>['IN_APP','PRINT','SMS','WHATSAPP','TELEGRAM'].filter(k=>({
@@ -437,8 +439,8 @@ export function mountLaunchStudio({app,getGroups,getRubrics,getEditors,restoreEd
   byId('previewConfirmed')?.addEventListener('change',renderPreview);
   for(const p of panels)p.addEventListener('input',()=>{invalidate();if(step===10)renderPreview();});
   refreshGroups();syncOrigin();showStep(1);
-  const intake=mountGroupOnboardingIntake({host:byId('onboardingIntakePanel'),app,addRubric,invalidate,toast});
+  intake=mountGroupOnboardingIntake({host:byId('onboardingIntakePanel'),app,addRubric,invalidate,toast});
   guide=mountLaunchGuide({app,getStep:()=>step,setStep:showStep,getEditors,restoreEditors:rows=>{restoreEditors(rows);fingerprints.clear();lastStarterKit=null;window.__ecoLastProjectReady=false;invalidate();},resumeCreation,kitSnapshot:()=>lastStarterKit,persistKit:persistStarterKit,notify:toast});
-  return{readProfile,refreshGroups,showStep,renderPreview,persistStarterKit,intake,refreshContext:(forceClear=false)=>{launchVoiceActive=false;try{launchVoiceRecognition?.stop?.();}catch{}guide.refresh(true,forceClear);},setLocale:()=>guide.refresh(),pendingCreation:guide.pendingCreation,rememberCreation:guide.rememberCreation,completeCreation:guide.completeCreation,markKitSaved:guide.markKitSaved,starterKitSnapshot:()=>lastStarterKit?structuredClone(lastStarterKit):null,afterSimulation:()=>{window.__ecoLastProjectReady=true;renderPreview();guide.refresh(false);},invalidateSimulation:()=>{window.__ecoLastProjectReady=false;if(byId('createGroupBtn'))byId('createGroupBtn').disabled=true;}};
+  return{readProfile,refreshGroups,showStep,renderPreview,persistStarterKit,intake,refreshContext:(forceClear=false)=>{launchVoiceActive=false;try{launchVoiceRecognition?.stop?.();}catch{}guide.refresh(true,forceClear);intake?.syncContext?.();},setLocale:()=>guide.refresh(),pendingCreation:guide.pendingCreation,rememberCreation:guide.rememberCreation,completeCreation:guide.completeCreation,markKitSaved:guide.markKitSaved,starterKitSnapshot:()=>lastStarterKit?structuredClone(lastStarterKit):null,afterSimulation:()=>{window.__ecoLastProjectReady=true;renderPreview();guide.refresh(false);},invalidateSimulation:()=>{window.__ecoLastProjectReady=false;if(byId('createGroupBtn'))byId('createGroupBtn').disabled=true;}};
 }
 

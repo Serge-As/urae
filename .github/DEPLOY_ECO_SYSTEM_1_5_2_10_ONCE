@@ -5,7 +5,7 @@ mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
 baseline_source: 0de8b553382c03bad43444c7213bb2ef0346e318
 qualification: complete governed CI, Chromium and WebKit on exact source
-scope: sessions variant A, mobile entry, offline recovery, existing-group onboarding, multi-manager Bureau support and browser qualification fixes
+scope: sessions variant A, SW 307 ERR_FAILED fix, un-frozen confrontation modal, Android/iOS PWA PNG icons, onboarding sync, and N-manager Bureau support
 backup_scope: D1_AND_EXACT_SOURCE_ONLY
 real_money_enabled: false
 field_acceptance: NOT_ACCEPTED

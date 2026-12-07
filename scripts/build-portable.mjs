@@ -31,6 +31,8 @@ for(const f of ['index.html','external-ad.html','public-notebook.html','styles.c
  await cp(path.join(root,'apps/web',f),path.join(output,f));
 }
 await cp(path.join(output,'apps/web/src'),path.join(output,'src'),{recursive:true});
+await cp(path.join(root,'apps/web/icons'),path.join(output,'apps/web/icons'),{recursive:true});
+await cp(path.join(root,'apps/web/icons'),path.join(output,'icons'),{recursive:true});
 await cp(path.join(root,'apps/web/vendor/documents'),path.join(output,'vendor/documents'),{recursive:true});
 await cp(path.join(root,'apps/web/vendor/voice'),path.join(output,'vendor/voice'),{recursive:true});
 console.log('Portable build OK — Node type transformation; TypeScript typecheck remains a separate check.');

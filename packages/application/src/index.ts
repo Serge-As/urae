@@ -1673,7 +1673,7 @@ export class ConnectedApplication {
       if(keep.has(row.outboxId)){
         await this.cancelOutboxItem(row.outboxId);
         resolved.push({...row,retainedAmount:row.canonicalAmount,retainedVersion:row.canonicalVersion});
-      }else if((row.serverChangedSinceBaseline||isClockReview)&&!row.sameAmount){
+      }else if((row.serverChangedSinceBaseline&&!row.sameAmount)||isClockReview){
         // Explicitly choosing a divergent local amount is a NEW validation.
         // Keep the old intent, original date and command key in the audit trail.
         // Commit its replacement before cancellation, so an interrupted device
