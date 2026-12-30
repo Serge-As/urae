@@ -42,3 +42,5 @@ J04 et J07 — vocabulaire et pilotage implémentés sur les parcours principaux
 J04 et J05 — navigation de la fiche sous contrôle de la synthèse existante, vérification de onze dossiers locaux et préparation explicite hors ligne, nouvelle présentation du compte et de la navigation. Pas de suppression de file locale. Restent les écrans secondaires et la qualification.
 
 Build et 146 contrôles ciblés après correction terminés. Suite contrôles complets et livraison. Référence de cache eco-system-v15245-jalons-20261230. Pour la reprise voir aussi ../REPRISE-ECO.md.
+
+Point enregistré sur GitHub, branche release/eco-jalons-20261230, f0462d92. 146/146 tests ciblés et gouvernance OK. Premier passage complet 1159/1163. Corrections des traductions, du libellé de pot, du comparatif de collecte, de la reprise d’un lot de cache interrompu. Refaire les contrôles sur le nouveau contenu.

@@ -213,11 +213,15 @@ self.addEventListener('install', event => {
     const hasManifestHistory = Object.keys(manifestEntries).length > 0;
     for (let offset=0; offset<APP_SHELL.length; offset+=6) {
       const batch = APP_SHELL.slice(offset, offset + 6);
-      const fetched=await Promise.all(batch.map(async path=>{
+      const fetched=await Promise.allSettled(batch.map(async path=>{
         if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return null;
         return [path, await fetchReleaseAsset(path)];
       }));
-      const toStore = fetched.filter(Boolean);
+      // Keep successful peers from a partially interrupted batch, never mix corrupt assets.
+      const failures=fetched.filter(x=>x.status==='rejected');
+      const fatal=failures.find(x=>/^RELEASE_ASSET_(?:INTEGRITY|MIME|REDIRECT|MISSING):/.test(String(x.reason?.message??x.reason)));
+      if(fatal)throw fatal.reason;
+      const toStore=fetched.filter(x=>x.status==='fulfilled'&&x.value).map(x=>x.value);
       if (toStore.length) {
         await Promise.all(toStore.map(([path, downloaded]) => safeCachePut(cache, path, downloaded.response)));
         for (const [path, downloaded] of toStore) {
@@ -228,6 +232,7 @@ self.addEventListener('install', event => {
           headers:{'content-type':'application/json; charset=utf-8'}
         }));
       }
+      if(failures.length)throw failures[0].reason;
     }
     // Written strictly last: activation is forbidden for a partial shell.
     try {

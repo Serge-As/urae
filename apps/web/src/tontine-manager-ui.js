@@ -45,7 +45,10 @@ export function mountTontineManagerUI({app,getRubrics,getMembers,notify=()=>{},s
     if(!cash){hint.textContent='En nature ou mixte. Vérifiez séparément les quantités et la valeur convenue.';return;}
     try{
       const p=readPlan();input.value=String(p.due);
+      const nominal=p.equityUnit,parts=p.equityParts,pots=num('tontineCyclePots');
+      const average=nominal*parts/pots;
       hint.textContent=fmt(p.equityUnit)+' × '+p.totalUnits+' unités par part. Total du cycle '+fmt(p.principal)+'. Pots finançables par séance si tout est versé ∙ '+p.schedule.map(x=>x.pots).join(' · ')+'.';
+      if(pots>1&&Number.isSafeInteger(average)&&average!==p.due)hint.textContent+=' À titre de comparaison, un seul appel partagé entre '+pots+' bénéficiaires représente '+fmt(average)+' chacun. Le droit reste fixé au cumul du cycle.';
     }catch(error){hint.textContent=error.message==='TONTINE_ROUND_CAPACITY_EXCEEDED'?'Augmentez le maximum de pots ou ajustez les appels pour servir tout le monde.':error.message;}
   };
   const settle=(cycle,own)=>{
