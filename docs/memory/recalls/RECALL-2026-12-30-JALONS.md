@@ -13,3 +13,5 @@ J10 • Le module COMMUNITY.MICRO_ADS possède des routes dédiées, les écritu
 Le fil utilise uniquement les communautés consultables. Conserver les limites des données de découverte et les deux emplacements distincts, exclusivement en simulation. Les enregistrements du brouillon local et le téléchargement de caisse n’envoient rien à un tiers.
 
 Le 30 décembre, les deux suites distantes de la PR 102 sur 0de0659 ont signalé le montage partiel du panneau Eco Relay. Le composant fonctionne aussi en mode embarqué. Le test contrôle désormais le refus sans effet, puis chaque accord explicite. Les tests de calcul vérifient aussi les dernières unités et les deux ordres de remboursement.
+
+L’audit distant de la tête 17851fd2 a signalé GHSA-rx28-c24h-x234. Une seule dépendance de développement mise à jour. Audit npm local réussi, maintenir les contrôles Chromium et WebKit.

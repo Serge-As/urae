@@ -12,3 +12,5 @@ J02 • Même calendrier sur la route dédiée et les enregistrements Completion
 Préparation des copies personnelles, fiche d’entrée par usage, aperçu avant écriture Relay, confirmation, reçu local, fil autorisé et tri suivi. Les procédures de caisse et les montants restent sous le contrôle des registres existants. Les scénarios du calendrier ne créent aucune opération.
 
 J01 • Partage unique des intérêts au franc, contrôles des annulations et des prêts adossés au journal. Les anciens totaux séparés du journal sont signalés. Reprise après changement de groupe et confirmation des réceptions Eco Relay sur chaque transport.
+
+Dépendance de test ws mise à jour de 8.23.1 à 8.23.4 avec son verrou npm. Aucun changement de données, de contrat métier ni de seuil d’audit.
