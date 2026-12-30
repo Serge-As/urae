@@ -65,3 +65,27 @@ test('Gestionnaire, calendrier, preuve de versement et garde de fermeture dans C
  const done=await completion.transition(g,cycle.id,'COMPLETED',{expectedVersion:3,patch:{settlementMeetings:['m']}});
  assert.equal(done.data.completionState,'COMPLETED');
 });
+
+test('La route dédiée conserve les appels et détecte une avance non financée',async()=>{
+ const {completion}=await setup(),g='group_a';
+ const input={name:'Quatre séances',rubricId:'rubric_tontine',rounds:4,potsPerRound:1,equityUnit:100,equityParts:2,equityCalls:[1,1,1,1],nominalPotAmount:400};
+ await assert.rejects(completion.createTontineCycle(g,{...input,nominalPotAmount:350}),/PRINCIPAL_MISMATCH/);
+ const c=await completion.createTontineCycle(g,input);
+ assert.equal(c.data.equityCalls,'[1,1,1,1]');
+ const part=await completion.addTontineShare(g,{cycleId:c.id,membershipId:'membership_owner',label:'A'});
+ await assert.rejects(completion.scheduleTontineShare(g,part.id,1,1),/UNFUNDED/);
+ const next=await completion.scheduleTontineShare(g,part.id,2,1);
+ assert.equal(next.data.scheduledRound,2);
+ await assert.rejects(completion.checkBenefit(g,next,400,'XAF',2),/PARTS_INCOMPLETE/);
+});
+
+test('Choix du groupe, pauses libres, doubles en semaine 5, 6, 7, 9 et triple final',async()=>{
+ const {compareCalendars}=await import('../.build/packages/completion/src/tontine-equity.js');
+ const opts=compareCalendars(100,12,10);
+ for(const first of [5,6,7,9])assert.ok(opts.some(p=>p.calls[first-1]===2&&p.calls[9]===2&&p.result.due===1200));
+ assert.ok(opts.some(p=>p.calls[9]===3&&p.result.due===1200));
+ assert.ok(opts.some(p=>p.calls.every(x=>x===1)&&p.result.due===1000));
+ const pauses=compareCalendars(100,10,12);
+ assert.ok(pauses.some(p=>p.calls.filter(x=>x===0).length===2&&p.result.due===1000));
+ for(const p of [...opts,...pauses])assert.equal(p.result.schedule.at(-1).reserve,0);
+});

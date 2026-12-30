@@ -4,3 +4,9 @@ Le journal Ledger reste seul maître des montants. Les séances consomment ses l
 Le kit hors connexion réutilise les copies déjà isolées par acteur et groupe. Le prix de référence reste figé sur la commande. Les métriques de livraison excluent les retours. Livrer la version corrective avec la nouvelle identité du cache et la précédente en repli.
 
 PWA • un échec transitoire conserve les réponses vérifiées des autres ressources du lot. Un contenu invalide interrompt l’installation avant tout marqueur de disponibilité. Les six contrôles de reprise et d’atomicité ont été exécutés ensemble.
+
+J10 • Ajout des annonces à audience explicite et des réactions. Les seules fiches intergroupes sont les annonces publiées pour tout Eco et celles d’une communauté vérifiée. Pas d’export des contacts non consentis, identifiants du groupe ou de l’auteur. Test de fermeture, exclusion, expiration, dédoublonnage et alertes sur mémoire et SQLite.
+
+J02 • Même calendrier sur la route dédiée et les enregistrements Completion. Refus des tours insuffisamment financés dès la programmation, contrôle répété avant paiement hors ligne et au serveur.
+
+Préparation des copies personnelles, fiche d’entrée par usage, aperçu avant écriture Relay, confirmation, reçu local, fil autorisé et tri suivi. Les procédures de caisse et les montants restent sous le contrôle des registres existants. Les scénarios du calendrier ne créent aucune opération.

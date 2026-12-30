@@ -1,4 +1,4 @@
-import {tontineEquity,reconcileParticipants} from '../../../packages/completion/src/tontine-equity.js';
+import {tontineEquity,reconcileParticipants,compareCalendars} from '../../../packages/completion/src/tontine-equity.js';
 import {tontineTimeline}from'./tontine-timeline.js';
 import {contextLink}from'./context-link.js';
 const el=(tag,text,className)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;};
@@ -21,12 +21,33 @@ export function mountTontineManagerUI({app,getRubrics,getMembers,notify=()=>{},s
     const plan=tontineEquity({unit,parts,rounds,calls,capacity});
     return {...plan,equityUnit:unit,equityParts:parts,equityCalls:calls};
   };
+  const compare=el('details',undefined,'eco-cash-report'),proposals=el('div',undefined,'stack');
+  compare.hidden=true;compare.append(el('summary','Comparer les calendriers avant de choisir'),el('p','Essais sans écriture. Seul le règlement du groupe détermine les appels. Vérifiez les échéances et les frais avant de créer le cycle.','hint'),proposals);
+  cycleForm.append(compare);
+  const renderScenarios=()=>{
+    proposals.replaceChildren();
+    if(!compare.open||compare.hidden)return;
+    try{
+      const unit=num('equityUnit'),parts=num('equityParts'),rounds=num('tontineCycleRounds');
+      for(const {key,calls,capacity,result} of compareCalendars(unit,parts,rounds)){
+        const item=el('article',undefined,'item');
+        const title=key==='simple'?'Un appel par séance':key==='pause'?'Appels puis pause':key==='last'?'Complément à la dernière séance':'Appels répartis';
+        item.append(el('strong',title+' · '+fmt(result.due)+' par part'),el('p','Appels · '+calls.join(' · ')),el('p','Montant à prévoir par part et par séance · '+result.schedule.map(s=>fmt(s.payment)).join(' / '),'hint'),el('p','Pots finançables · '+result.schedule.map(s=>s.pots).join(' · ')));
+        const details=el('details');details.append(el('summary','Contrôler les reports'));
+        for(const s of result.schedule)details.append(el('p','N° '+s.round+' · Collecte '+fmt(s.collected)+' · Remise '+fmt(s.pots*result.due)+' · Report '+fmt(s.reserve)));
+        const pick=el('button','Utiliser cette proposition','secondary');pick.type='button';
+        pick.onclick=()=>{document.getElementById('equityCalls').value=calls.join(' ');document.getElementById('tontineCyclePots').value=String(capacity);compare.open=false;explainPot();document.getElementById('equityCalls').focus();};
+        item.append(details,pick);proposals.append(item);
+      }
+    }catch{proposals.append(el('p','Renseignez la mise, les parts et les séances pour voir les options.','hint'));}
+  };
+  compare.ontoggle=renderScenarios;
   const explainPot=()=>{
     const input=document.getElementById('tontineCycleAmount');if(!input)return;
     let hint=document.getElementById('tontinePotExplanation');
     if(!hint){hint=el('small','');hint.id='tontinePotExplanation';hint.className='hint';input.closest('label')?.append(hint);}
     const rubric=tontineRubrics().find(r=>r.id===value('tontineCycleRubric'));
-    if(!rubric){hint.textContent='Choisissez d’abord une tontine.';return;}
+    if(!rubric){compare.hidden=true;hint.textContent='Choisissez d’abord une tontine.';return;}
     const plan=rubric.activityPlan??{};
     const cycleName=document.getElementById('tontineCycleName');
     if(cycleName&&(!cycleName.value||cycleName.dataset.autoName==='1')){cycleName.value=rubric.name+' — exercice '+new Date().getFullYear();cycleName.dataset.autoName='1';}
@@ -41,7 +62,7 @@ export function mountTontineManagerUI({app,getRubrics,getMembers,notify=()=>{},s
         const field=document.getElementById(id);if(field)field.value=v||'';
       }
     }
-    input.value='';
+    input.value='';compare.hidden=!cash;renderScenarios();
     if(!cash){hint.textContent='En nature ou mixte. Vérifiez séparément les quantités et la valeur convenue.';return;}
     try{
       const p=readPlan();input.value=String(p.due);

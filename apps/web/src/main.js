@@ -640,7 +640,12 @@ const governedGroupUI=mountGovernedGroupUI({app,getMembers:()=>members,isManager
 const starterKitUI=mountStarterKitUI({app,notify:toast,showError:fail});
 const meetingFinanceGovernanceUI=mountMeetingFinanceGovernanceUI({app,getMembers:()=>members,getMeetings:()=>meetings,getRubrics:()=>rubrics,isManager,notify:toast,showError:fail});
 const anticipationUI=mountAnticipationUI({app,isManager,notify:toast,showError:fail});
-const microAdsUI=mountMicroAdsUI({app,isManager,notify:toast,showError:fail});
+const microAdsUI=mountMicroAdsUI({app,goBoard:()=>go('ecosystem',{anchor:'microAdsCenter',force:true}),isManager,notify:toast,showError:fail});
+window.addEventListener('eco:view-changed',event=>{
+  if(event.detail?.state?.anchor==='microAdsCenter')void microAdsUI.whenMounted().then(ui=>{
+    if(document.querySelector('#view-ecosystem.active')&&location.hash==='#microAdsCenter')ui.open();
+  }).catch(fail);
+});
 const valueDiscoveryUI=mountValueDiscoveryUI({app,notify:toast,showError:fail});
 const walletUI=mountWalletUI({app,notify:toast,showError:fail,navigate:go});
 const memberEnvelopeUI=mountMemberEnvelopeUI({app,notify:toast,showError:fail});
@@ -2155,6 +2160,24 @@ document.querySelector('#individualSheetMember')?.addEventListener('change',e=>v
 document.querySelector('#individualNext')?.addEventListener('click',()=>void moveIndividual(document.getElementById('individualNext').dataset.id));
 document.querySelector('#individualFinish')?.addEventListener('click',()=>void moveIndividual(null));
 document.querySelector('#individualReturn')?.addEventListener('click',()=>void moveIndividual('@sheet'));
+const checkPersonalOffline=async refresh=>{
+  const scope=dashboardScope(),output=document.getElementById('personalOfflineList'),buttons=document.querySelectorAll('#ecoPersonalOffline button');
+  buttons.forEach(b=>b.disabled=true);output.textContent=tx('Vérification en cours…','Checking…');
+  try{
+    const {rows,pending}=await app.preparePersonalOffline(refresh);if(scope!==dashboardScope())return;
+    const head=document.createElement('strong');head.textContent=rows.filter(r=>r.present).length+' / '+rows.length+tx(' copies disponibles',' copies available');
+    output.replaceChildren(head);
+    if(pending){const warning=document.createElement('p');warning.textContent=tx('Certaines saisies attendent la synchronisation. Copies actuelles conservées.','Pending changes. Existing copies retained.');output.append(warning);}
+    for(const row of rows){
+      const line=document.createElement('p');line.className='hint';
+      line.textContent=row.label+' · '+(!row.present?tx('Indisponible','Unavailable'):row.at?new Date(row.at).toLocaleString():tx('Copie locale','Local copy'));
+      output.append(line);
+    }
+  }catch{if(scope===dashboardScope())output.textContent=tx('Vérification impossible. Les copies existantes sont conservées.','Check failed. Existing copies retained.');}finally{buttons.forEach(b=>b.disabled=false);}
+};
+document.getElementById('personalOfflineLoad').onclick=()=>void checkPersonalOffline(true);
+document.getElementById('personalOfflineRead').onclick=()=>void checkPersonalOffline(false);
+window.addEventListener('eco:context-changed',()=>{document.getElementById('personalOfflineList').replaceChildren();});
 const checkOffline=async refresh=>{
   const result=document.getElementById('meetingOfflineResult'),gid=app.activeGroup(),actor=app.currentActor();
   if(!isManager()||!result)return;
@@ -2963,6 +2986,7 @@ document.querySelector('#urgentNotificationsRefreshBtn')?.addEventListener('clic
 document.querySelector('#urgentNotificationsAllBtn')?.addEventListener('click',()=>{go('inbox',{anchor:'notificationCenterPanel',force:true});setTimeout(()=>document.querySelector('#notificationCenterPanel')?.scrollIntoView({behavior:'smooth',block:'start'}),120);});
 const renderNotificationCenter=async(options={})=>{
   if(!document.querySelector('#view-inbox.active'))return;
+  void microAdsUI.refresh();
   await notificationCenterUI.refresh(options);
 };
 document.querySelector('#notificationCenterRefreshBtn')?.addEventListener('click',()=>void renderNotificationCenter());
@@ -3356,6 +3380,7 @@ const refreshGroupContext = async (providedGroups) => {
     personalShopsUI.clearForContext?.();
     const refreshPersonalShops=personalShopsUI.captureRefresh?.();
     notificationCenterUI.clearForContext?.();
+    microAdsUI.clearForContext?.();
     ecoCareUI.clearForContext?.();
     governedGroupUI.clearForContext?.();
     economicExperimentsUI.clearForContext?.();
@@ -4385,6 +4410,41 @@ async function showStatement(membershipId){
     exportButton.onclick=()=>{const rows=[['Date / heure','Séance','Rubrique','Nature','Auteur','Montant saisi','Montant net','Motif(s) de modification'],...statement.receipts.map(r=>[r.receivedAt,r.meetingTitle??'Sans séance',r.rubricName??'Sans rubrique',r.financialNature??'CONTRIBUTION',r.receivedByName??r.receivedBy,r.amount.amount,r.netAmount,(r.corrections??[]).map(c=>c.reason??'').filter(Boolean).join(' | ')])];const cell=value=>'"'+String(value??'').replace(/^[\s]*[=+@\-]/,"'$&").replaceAll('"','""')+'"';const blob=new Blob(['\ufeff'+rows.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`releve-${membershipId}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
     const print=document.createElement('button');print.textContent=tx('Imprimer / PDF','Print / PDF');print.onclick=()=>window.print();const close=document.createElement('button');close.textContent=tx('Fermer','Close');close.onclick=()=>dialog.close();dialog.append(exportButton,print,close);document.body.append(dialog);dialog.showModal();
 }
+const welcomeOptions={
+  association:['Saisissez les cotisations, suivez les dettes et contrôlez la caisse à la fin de chaque séance.','Record contributions, track debts and check cash at the end of each meeting.'],
+  tontine:['Organisez les tours et vérifiez, pour chaque membre, le total versé et le total reçu hors frais.','Plan turns and check how much each member paid and received, excluding fees.'],
+  member:['Consultez vos versements et vos prochaines échéances. Avec Eco Relay, recevez votre relevé même sans Internet.','Check your payments and upcoming dues. Use Eco Relay to receive your statement without internet access.']
+};
+for(const button of document.querySelectorAll('[data-eco-intro]'))button.onclick=()=>{
+  for(const option of document.querySelectorAll('[data-eco-intro]'))option.setAttribute('aria-pressed',String(button===option));
+  document.getElementById('ecoIntroExample').textContent=tx(...welcomeOptions[button.dataset.ecoIntro]);
+};
+const accessCheck=document.getElementById('ecoAccessCheck'),accessResult=document.getElementById('ecoAccessResult'),accessReceipt=document.getElementById('ecoAccessReceipt');
+accessCheck.onclick=async()=>{
+  accessCheck.disabled=true;accessReceipt.hidden=true;accessResult.textContent=tx('Vérification en cours…','Checking…');
+  const check={at:new Date().toISOString(),version:document.querySelector('.version-badge')?.textContent?.trim(),network:navigator.onLine?'unknown':'offline',cache:'unknown',storage:'unknown'};
+  const describe=[],controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+  try{
+    if(navigator.onLine){
+      try{
+        const result=await fetch('/health',{cache:'no-store',credentials:'omit',signal:controller.signal,redirect:'error'});
+        const data=await result.json();check.network=result.ok&&typeof data.version==='string'?'ready':'unavailable';
+      }catch{check.network=controller.signal.aborted?'slow':'unavailable';}
+    }
+    describe.push(check.network==='ready'?tx('Serveur accessible.','Service reachable.'):check.network==='offline'?tx('Appareil hors ligne.','Device offline.'):check.network==='slow'?tx('Le serveur tarde à répondre.','The service is slow to reply.'):tx('Serveur non joint. Vérifiez aussi le portail de votre réseau.','Service unreachable. Check your network sign-in page.'));
+    try{
+      const ready=await caches.match('/__eco_release_ready__');
+      check.cache=ready&&navigator.serviceWorker?.controller?'ready':'unconfirmed';
+      describe.push(check.cache==='ready'?tx('Application hors ligne installée.','Offline app installed.'):tx('Installation hors ligne à confirmer. Gardez la page ouverte au retour du réseau.','Offline installation unconfirmed. Keep the page open when online.'));
+    }catch{describe.push(tx('Vérification du cache indisponible.','Cache status unavailable.'));}
+    try{
+      const size=await navigator.storage.estimate();
+      if(size.quota){check.storage=(size.quota-(size.usage??0))<5*1024*1024?'low':'available';describe.push(check.storage==='low'?tx('Moins de 5 Mo disponibles. Préservez les saisies avant toute intervention.','Less than 5 MB free. Preserve local edits before any action.'):tx('Espace local disponible.','Local space available.'));}
+    }catch{}
+    accessResult.textContent=describe.join(' ');
+    accessReceipt.hidden=false;accessReceipt.onclick=()=>{const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(check,null,2)],{type:'application/json'}));link.href=url;link.download='Eco-diagnostic.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+  }finally{clearTimeout(timeout);accessCheck.disabled=false;}
+};
 let authMode='login';
 const setAuthMode=mode=>{
     authMode=mode==='register'?'register':'login';
@@ -4416,7 +4476,7 @@ document.querySelector('#claimLocalAccountBtn')?.addEventListener('click',()=>vo
     catch(e){fail(e);}
     finally{if(button)button.disabled=false;}
 })());
-$('#logoutBtn').addEventListener('click',async()=>{try{await app.logout();documentsUI.clearForContext();notificationCenterUI.clearForContext(true);ecoCareUI.clearForContext(true);governedGroupUI.clearForContext(true);economicExperimentsUI.clearForContext(true);resourceAssembliesUI.clearForContext(true);financialExplanationsUI.clearForContext(true);productiveCommunityUI.clearForContext(true);safetyReviewUI.clearForContext(true);dataQualityUI.clearForContext(true);launchStudio?.refreshContext(true);identityVerificationUI.clearForContext?.(true);journeyUI.refresh();localAssistantUI.refreshContext();document.body.classList.add('signed-out');$('#authScreen').hidden=false;$('#accountName').textContent='';const claim=document.querySelector('#claimLocalAccountBtn');if(claim)claim.hidden=true;showAuth(tx('Compte fermé sur cet appareil. Vos données locales ne sont pas supprimées.','Account signed out on this device. Your local data was not deleted.'));}catch(e){fail(e);}});
+$('#logoutBtn').addEventListener('click',async()=>{try{await app.logout();microAdsUI.clearForContext?.(true);documentsUI.clearForContext();notificationCenterUI.clearForContext(true);ecoCareUI.clearForContext(true);governedGroupUI.clearForContext(true);economicExperimentsUI.clearForContext(true);resourceAssembliesUI.clearForContext(true);financialExplanationsUI.clearForContext(true);productiveCommunityUI.clearForContext(true);safetyReviewUI.clearForContext(true);dataQualityUI.clearForContext(true);launchStudio?.refreshContext(true);identityVerificationUI.clearForContext?.(true);journeyUI.refresh();localAssistantUI.refreshContext();document.body.classList.add('signed-out');$('#authScreen').hidden=false;$('#accountName').textContent='';const claim=document.querySelector('#claimLocalAccountBtn');if(claim)claim.hidden=true;showAuth(tx('Compte fermé sur cet appareil. Vos données locales ne sont pas supprimées.','Account signed out on this device. Your local data was not deleted.'));}catch(e){fail(e);}});
 // Online recovery is serialized by resumeOnline() above: sync durable outbox first, then restart projections.
 window.addEventListener('offline',()=>{renderConnectivity();const claim=document.querySelector('#claimLocalAccountBtn');if(claim&&!claim.hidden){claim.disabled=true;claim.textContent=tx('Compte local · Internet requis pour finaliser','Local account · Internet needed to finalize');}});
 // Authentication and the first usable workspace take precedence over shell

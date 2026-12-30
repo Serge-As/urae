@@ -201,6 +201,8 @@ export interface PlatformRepository {
   /** Immutable, append-only facts owned by verification and poll follow-up. */
   insertGovernedRecord(record: WorkspaceRecord): NotificationInsertResult | Promise<NotificationInsertResult>;
   getWorkspaceRecord(tenantId: Id, id: Id): WorkspaceRecord | undefined | Promise<WorkspaceRecord | undefined>;
+  listSharedMicroAds(actorId:Id,communityIds:string[]):WorkspaceRecord[]|Promise<WorkspaceRecord[]>;
+  listMicroAdResponses(ids:string[]):WorkspaceRecord[]|Promise<WorkspaceRecord[]>;
   listWorkspaceRecords(tenantId: Id, moduleId?: string, groupId?: Id): WorkspaceRecord[] | Promise<WorkspaceRecord[]>;
 }
 
@@ -480,6 +482,14 @@ export class InMemoryPlatformRepository implements PlatformRepository {
   listMarketShops(actorId?:Id):WorkspaceRecord[]{return [...this.workspaceRecords.values()].filter(r=>r.tags.includes('market-engine')&&r.data.marketKind==='SHOP'&&r.data.ownerType==='PERSON'&&!r.groupId&&r.status==='ACTIVE'&&(actorId?r.createdBy===actorId||JSON.parse(String(r.data.collaboratorsJson??'[]')).some((x:{userId:string})=>x.userId===actorId):r.data.visibility==='PUBLIC')).map(r=>structuredClone(r));}
   listMarketPurchases(actorId:Id):WorkspaceRecord[]{return [...this.workspaceRecords.values()].filter(r=>r.tags.includes('market-engine')&&r.data.marketKind==='MARKET_ORDER'&&r.data.buyerUserId===actorId).map(r=>structuredClone(r));}
   getWorkspaceRecord(tenantId: Id, id: Id): WorkspaceRecord | undefined { const x=this.workspaceRecords.get(id); return x?.tenantId===tenantId?structuredClone(x):undefined; }
+  listSharedMicroAds(actorId:Id,communityIds:string[]){
+    return [...this.workspaceRecords.values()].filter(r=>r.moduleId==='COMMUNITY.MICRO_ADS'&&!r.groupId&&r.tags.includes('micro-ad')&&
+      (r.createdBy===actorId||r.status==='ACTIVE'&&(r.data.audience==='ECO'||r.data.audience==='COMMUNITY'&&communityIds.includes(String(r.data.communityId))))).map(r=>structuredClone(r));
+  }
+  listMicroAdResponses(ids:string[]){
+    const selected=new Set(ids);
+    return [...this.workspaceRecords.values()].filter(r=>r.moduleId==='COMMUNITY.MICRO_ADS'&&r.tags.includes('micro-ad-response')&&selected.has(String(r.data.adId))).map(r=>structuredClone(r));
+  }
   listWorkspaceRecords(tenantId: Id, moduleId?: string, groupId?: Id): WorkspaceRecord[] { return [...this.workspaceRecords.values()].filter(x=>x.tenantId===tenantId&&(!moduleId||x.moduleId===moduleId)&&(!groupId||x.groupId===groupId)).map(x=>structuredClone(x)); }
 }
 
@@ -1001,6 +1011,18 @@ export class D1PlatformRepository implements PlatformRepository {
   }
   listMarketPurchases(actorId:Id){return this.list<WorkspaceRecord>('workspace_record',"json_extract(data_json,'$.data.marketKind')='MARKET_ORDER' AND json_extract(data_json,'$.data.buyerUserId')=?",[actorId]).then(rows=>rows.filter(r=>r.tags.includes('market-engine')));}
   async getWorkspaceRecord(t:Id,id:Id){const x=await this.byId<WorkspaceRecord>('workspace_record',id);return x?.tenantId===t?x:undefined;}
+  listSharedMicroAds(actorId:Id,communityIds:string[]){
+    return this.list<WorkspaceRecord>('workspace_record',`group_id IS NULL AND json_extract(data_json,'$.moduleId')='COMMUNITY.MICRO_ADS'
+      AND json_extract(data_json,'$.tags[0]')='micro-ad'
+      AND (assignee_id=? OR (json_extract(data_json,'$.status')='ACTIVE' AND
+        (json_extract(data_json,'$.data.audience')='ECO' OR
+        (json_extract(data_json,'$.data.audience')='COMMUNITY' AND json_extract(data_json,'$.data.communityId') IN (SELECT value FROM json_each(?))))))`,[actorId,JSON.stringify(communityIds)]);
+  }
+  listMicroAdResponses(ids:string[]){
+    if(!ids.length)return Promise.resolve([]);
+    return this.list<WorkspaceRecord>('workspace_record',`json_extract(data_json,'$.moduleId')='COMMUNITY.MICRO_ADS'
+      AND json_extract(data_json,'$.tags[0]')='micro-ad-response' AND json_extract(data_json,'$.data.adId') IN (SELECT value FROM json_each(?))`,[JSON.stringify(ids)]);
+  }
   listWorkspaceRecords(t:Id,moduleId?:string,g?:Id){
     if(moduleId&&g)return this.list<WorkspaceRecord>('workspace_record',"tenant_id=? AND group_id=? AND json_extract(data_json,'$.moduleId')=?",[t,g,moduleId]);
     if(g)return this.list<WorkspaceRecord>('workspace_record','tenant_id=? AND group_id=?',[t,g]);

@@ -1,5 +1,5 @@
 import {LedgerService} from '../../domain/src/index.js';
-import {readCalendar,verifyPot,reconcileParticipants} from './tontine-equity.js';
+import {readCalendar,verifyFunding,verifyPot,reconcileParticipants} from './tontine-equity.js';
 import type {
   Currency, Id, LedgerEntry, Membership, Obligation, WorkspaceRecord, WorkspaceStatus
 } from '../../contracts/src/index.js';
@@ -454,6 +454,15 @@ export class CompletionSuiteService {
     }
     if(kind==='TONTINE_SHARE'){
       if(current.data.membershipId!==data.membershipId||current.data.cycleId!==data.cycleId)throw Error('TONTINE_CONTRACT_IMMUTABLE');
+      if(to==='SCHEDULED'){
+        const cycle=await this.getRecord(groupId,String(data.cycleId),true);
+        if(['COMPLETED','CANCELLED'].includes(String(cycle.data.completionState)))throw Error('TONTINE_CYCLE_CLOSED');
+        if(cycle.data.equityCalls!=null){
+          const peers=(await this.list(groupId,'TONTINE_SHARE')).filter(s=>s.id!==id&&s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
+          const round=Number(data.scheduledRound);
+          verifyFunding(cycle.data,round,[...peers.map(s=>Number(s.data.scheduledRound??0)),round],false);
+        }
+      }
       if(to==='SERVED'){
         const entry=await this.repo.getLedgerEntry(this.kernel.context.get().tenantId,groupId,String(data.benefitLedgerEntryId));
         if(!entry||entry.sourceType!=='tontine_share'||entry.sourceId!==id||entry.descriptionCode!=='LEDGER_TONTINE_BENEFIT'||current.data.scheduledRound!==data.scheduledRound)throw Error('TONTINE_BENEFIT_LEDGER_PROOF_INVALID');
@@ -489,11 +498,7 @@ export class CompletionSuiteService {
     const planned=readCalendar(cycle.data);
     if(planned){
       const shares=(await this.list(groupId,'TONTINE_SHARE')).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
-      if(shares.length!==Number(cycle.data.equityParts))throw Error('TONTINE_PARTS_INCOMPLETE');
-      const round=Number(share.data.scheduledRound);
-      const funded=planned.schedule.slice(0,round).reduce((n,x)=>n+x.pots,0);
-      if(!Number.isSafeInteger(round)||round<1||round>planned.schedule.length||
-        shares.filter(s=>Number(s.data.scheduledRound)>0&&Number(s.data.scheduledRound)<=round).length>funded)throw Error('TONTINE_ROUND_UNFUNDED');
+      verifyFunding(cycle.data,Number(share.data.scheduledRound),shares.map(s=>Number(s.data.scheduledRound??0)));
     }
   }
 
@@ -522,14 +527,15 @@ export class CompletionSuiteService {
   }
 
   async createTontineCycle(groupId:Id,input:{
-    rubricId:Id;name:string;rounds:number;potsPerRound:number;currency?:Currency;nominalPotAmount?:number;
+    rubricId:Id;name:string;rounds:number;potsPerRound:number;currency?:Currency;nominalPotAmount?:number;equityUnit?:number;equityParts?:number;equityCalls?:number[];
   }):Promise<CompletionRecord>{
     finiteInt('rounds',input.rounds,1);finiteInt('potsPerRound',input.potsPerRound,1);
     if(input.nominalPotAmount!==undefined)finiteInt('nominalPotAmount',input.nominalPotAmount,1);
     return this.create(groupId,'TONTINE_CYCLE',{
       title:requiredText('name',input.name),
       data:{rubricId:requiredText('rubricId',input.rubricId),rounds:input.rounds,potsPerRound:input.potsPerRound,
-        currency:input.currency??'XAF',nominalPotAmount:input.nominalPotAmount??null}
+        currency:input.currency??'XAF',nominalPotAmount:input.nominalPotAmount??null,
+        ...(input.equityCalls!=null||input.equityUnit!=null||input.equityParts!=null?{equityCalls:input.equityCalls??null,equityUnit:input.equityUnit??null,equityParts:input.equityParts??null}:{})}
     });
   }
 

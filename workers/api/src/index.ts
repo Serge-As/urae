@@ -216,7 +216,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
   const timeMachine=new TimeMachineService(repo,kernel);
   const nextOfKin=new NextOfKinService(repo,kernel);
   const anticipation=new AnticipationService(repo,kernel);
-  const microAds=new CommunityMicroAdService(repo,kernel,valueNetwork);
+  const microAds=new CommunityMicroAdService(repo,kernel,valueNetwork,options.interestCommunities);
   const valueDiscovery=new ValueDiscoveryService(repo,kernel);
   const safety=new SafetyCaseService(repo,kernel);
   const trustGraph=new CommitmentTrustGraphService(repo,kernel);
@@ -945,6 +945,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     return out.sort((a,b)=>String(b.data.deletedAt??b.createdAt).localeCompare(String(a.data.deletedAt??a.createdAt)));
   };
   const visibleWorkspace=async(record:WorkspaceRecord)=>{
+    if(record.moduleId==='COMMUNITY.MICRO_ADS')return false;
     if(record.moduleId.startsWith('NOTIFY.'))return notifications.canReadRecord(record);
     if(record.tags.includes('market-engine')&&record.data.marketScopeId&&!record.groupId)return market.canReadScope(String(record.data.marketScopeId));
     if(!record.groupId)return record.createdBy===ctx.actorId;
@@ -1556,6 +1557,10 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       }
       const ranked=await options.ecoPulse.rank(ctx.actorId,candidates,{locality:url.searchParams.get('locality')??undefined,limit:Number(url.searchParams.get('limit')??12)});
       return json({items:ranked,engine:'ECOPULSE_V1',candidateCount:candidates.length,mode:'BETA_OPEN',sensitiveFeatures:false},200,cors);
+    }
+    if(url.pathname==='/api/v1/forum/discovery'&&request.method==='GET'){
+      if(!options.interestCommunities)throw Error('COMMUNITY_STORE_UNAVAILABLE');
+      return json(await options.interestCommunities.forum(ctx.actorId,url.searchParams.get('order')==='followed',Number(url.searchParams.get('page')??0)),200,cors);
     }
     if(url.pathname==='/api/v1/communities'&&request.method==='GET'){
       if(!options.interestCommunities)throw new Error('COMMUNITY_STORE_UNAVAILABLE');
@@ -2550,11 +2555,17 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(url.pathname==='/api/v1/value-discovery/profile'&&request.method==='GET')return json({profile:await valueDiscovery.profile()},200,cors);
     if(url.pathname==='/api/v1/value-discovery/profile'&&request.method==='PUT'){const body=await readJson<any>(request);return json(await valueDiscovery.saveProfile(body),200,cors);}
     if(url.pathname==='/api/v1/value-discovery/suggestions'&&request.method==='GET')return json({items:await valueDiscovery.suggestions(finite(url.searchParams.get('limit'),30))},200,cors);
-    const microAdsBase=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/micro-ads$/);
-    if(microAdsBase&&request.method==='GET')return json({items:await microAds.list(microAdsBase[1]!,{locality:url.searchParams.get('locality')??undefined,type:(url.searchParams.get('type')??undefined) as any,includeClosed:url.searchParams.get('includeClosed')==='1'})},200,cors);
-    if(microAdsBase&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await microAds.create(microAdsBase[1]!,{type:String(body.type??'SEEK') as any,category:String(body.category??''),text:String(body.text??''),locality:String(body.locality??''),contactMode:String(body.contactMode??'CHAT') as any,contactRef:body.contactRef?String(body.contactRef):undefined,durationDays:body.durationDays===undefined?undefined:Number(body.durationDays) as any,customExpiresAt:body.customExpiresAt?String(body.customExpiresAt):undefined}),201,cors);}
-    const microAdAction=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/micro-ads\/([^/]+)\/(publish|close|report|promote)$/);
-    if(microAdAction&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request),[g,id,action]=[microAdAction[1]!,microAdAction[2]!,microAdAction[3]!];return json(action==='publish'?await microAds.publish(g,id):action==='close'?await microAds.close(g,id):action==='report'?await microAds.report(g,id,String(body.reason??'')):await microAds.promote(g,id,{quantity:finite(body.quantity,1),unit:String(body.unit??'unité'),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),currency:String(body.currency??'XAF'),neededBy:body.neededBy?String(body.neededBy):undefined,expiresAt:body.expiresAt?String(body.expiresAt):undefined,evidenceRef:body.evidenceRef?String(body.evidenceRef):undefined}),200,cors);}
+    const boardRoute=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads\/board(?:\/([^/]+))?$/);
+    if(boardRoute&&request.method==='GET'&&!boardRoute[2])return json({items:await microAds.board(boardRoute[1]??'')},200,cors);
+    if(boardRoute&&request.method==='POST'&&boardRoute[2]){
+      const body=await readJson<Record<string,unknown>>(request);
+      return json(await microAds.react(boardRoute[1]??'',boardRoute[2],{kind:String(body.kind??''),text:String(body.text??''),active:body.active!==false}),200,cors);
+    }
+    const microAdsBase=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads$/);
+    if(microAdsBase?.[1]&&request.method==='GET')return json({items:await microAds.list(microAdsBase[1]!,{locality:url.searchParams.get('locality')??undefined,type:(url.searchParams.get('type')??undefined) as any,includeClosed:url.searchParams.get('includeClosed')==='1'})},200,cors);
+    if(microAdsBase&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await microAds.create(microAdsBase[1]??'',{audience:body.audience===undefined?'GROUP':String(body.audience),communityId:String(body.communityId??''),type:String(body.type??'SEEK') as any,category:String(body.category??''),text:String(body.text??''),locality:String(body.locality??''),contactMode:String(body.contactMode??'CHAT') as any,contactRef:body.contactRef?String(body.contactRef):undefined,durationDays:body.durationDays===undefined?undefined:Number(body.durationDays) as any,customExpiresAt:body.customExpiresAt?String(body.customExpiresAt):undefined}),201,cors);}
+    const microAdAction=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads\/([^/]+)\/(publish|close|report|promote)$/);
+    if(microAdAction&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request),[g,id,action]=[microAdAction[1]??'',microAdAction[2]!,microAdAction[3]!];return json(action==='publish'?await microAds.publish(g,id):action==='close'?await microAds.close(g,id):action==='report'?await microAds.report(g,id,String(body.reason??'')):await microAds.promote(g,id,{quantity:finite(body.quantity,1),unit:String(body.unit??'unité'),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),currency:String(body.currency??'XAF'),neededBy:body.neededBy?String(body.neededBy):undefined,expiresAt:body.expiresAt?String(body.expiresAt):undefined,evidenceRef:body.evidenceRef?String(body.evidenceRef):undefined}),200,cors);}
     const anticipationBase=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/anticipation$/);
     if(anticipationBase&&request.method==='GET')return json({items:await anticipation.list(anticipationBase[1]!),signals:await anticipation.signals(anticipationBase[1]!)},200,cors);
     if(anticipationBase&&request.method==='POST')return json(await anticipation.createDraft(anticipationBase[1]!),201,cors);
@@ -3065,6 +3076,9 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       return json(await completion.createTontineCycle(tontineCycle[1]!,{
         rubricId:String(body.rubricId??''),name:String(body.name??''),rounds:finite(body.rounds),
         potsPerRound:finite(body.potsPerRound),currency:String(body.currency??'XAF'),
+        equityCalls:body.equityCalls===undefined?undefined:Array.isArray(body.equityCalls)?body.equityCalls.map(x=>finite(x)):[],
+        equityParts:body.equityParts===undefined?undefined:finite(body.equityParts),
+        equityUnit:body.equityUnit===undefined?undefined:finite(body.equityUnit),
         nominalPotAmount:body.nominalPotAmount===undefined?undefined:finite(body.nominalPotAmount)
       }),201,cors);
     }
@@ -3257,6 +3271,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(request.method==='POST'&&url.pathname==='/api/v1/workspaces'){
       const body=await readJson<Record<string,unknown>>(request);
       const moduleId=String(body.moduleId??'').trim(); const title=String(body.title??'').trim();
+      if(moduleId==='COMMUNITY.MICRO_ADS')throw Error('CANONICAL_MICRO_AD_ROUTE_REQUIRED');
       if(moduleId.startsWith('NOTIFY.'))throw Error('CANONICAL_NOTIFICATION_ROUTE_REQUIRED');
       if(!moduleId||!PRODUCT_MODULES.some(x=>x.id===moduleId)) throw new Error('INVALID_MODULE_ID');
       if(!title) throw new Error('WORKSPACE_TITLE_REQUIRED');

@@ -1,4 +1,4 @@
-import {readCalendar,verifyPot} from '../../completion/src/tontine-equity.js';
+import {readCalendar,verifyFunding,verifyPot} from '../../completion/src/tontine-equity.js';
 import type {LaunchRubricPlan, GroupProjectLaunchProfile} from '../../contracts/src/index.js';
 import { PlatformKernel, type DeviceCapabilities } from '../../platform-kernel/src/index.js';
 import { InMemoryPlatformRepository } from '../../repositories/src/index.js';
@@ -740,13 +740,21 @@ export class ConnectedApplication {
     if(!encrypted.length)throw Error(skippedUnchanged.length?'BROADCAST_NO_CHANGED_MEMBERS':'BROADCAST_NO_PAIRED_MEMBERS');
     const bundle=createBroadcastBundle(this.activeGroupId,encrypted,input.ttlMinutes??30),[frames,targetedFrames]=await Promise.all([encodeBroadcastFrames(bundle,180),encodeTargetedBroadcastFrames(bundle,165)]);return{bundle,frames,targetedFrames,included,unpaired,skippedUnchanged,nextCursor,projectionVersion:snapshot.projectionVersion};
   }
-  async receiveEcoBroadcast(bundle:EcoBroadcastBundle,membershipId?:string):Promise<EcoMemberCapsule>{
+  async previewEcoBroadcast(bundle:EcoBroadcastBundle){
+    const capsule=await this.receiveEcoBroadcast(bundle,undefined,true);
+    return {generatedAt:capsule.generatedAt,expiresAt:capsule.expiresAt,version:capsule.projectionVersion??0,
+      sections:Object.keys(capsule.projection).length};
+  }
+  async receiveEcoBroadcast(bundle:EcoBroadcastBundle,membershipId?:string,previewOnly=false):Promise<EcoMemberCapsule>{
+    const origin=[this.tenantId,this.actorId,this.activeGroupId];
+    const ensureOrigin=()=>{if(this.tenantId!==origin[0]||this.actorId!==origin[1]||this.activeGroupId!==origin[2])throw Error('FORBIDDEN_SCOPE');};
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(bundle.groupId!==this.activeGroupId)throw Error('BROADCAST_WRONG_GROUP');
     const members=await this.listMembers(),own=membershipId?members.find(x=>x.id===membershipId):members.find(x=>x.userId===this.actorId);if(!own)throw Error('MEMBERSHIP_NOT_FOUND');
     const key=await this.sovereign.relayKey(this.tenantId,this.activeGroupId,own.id);if(!key)throw Error('RELAY_PAIRING_REQUIRED');
     const encrypted=bundle.capsules.find(x=>x.membershipId===own.id);if(!encrypted)throw Error('BROADCAST_NO_CAPSULE_FOR_MEMBER');
     const material:EcoRelayPairingMaterial={protocolVersion:1,membershipId:own.id,keyId:key.keyId,rawKey:key.rawKey,createdAt:key.createdAt},capsule=await decryptMemberCapsule(bundle.groupId,encrypted,material,bundle.expiresAt);
     const path='/api/v1/relay/member-capsule/'+encodeURIComponent(bundle.groupId)+'/'+encodeURIComponent(own.id),seenPath='/api/v1/relay/seen-transfers/'+encodeURIComponent(bundle.groupId)+'/'+encodeURIComponent(own.id),existing=await this.cached<EcoMemberCapsule>(path),seen=await this.cached<string[]>(seenPath)??[];
+    ensureOrigin();
     const incomingDigest=capsule.projectionDigest??await this.sha256Hex(JSON.stringify(capsule.projection)),incomingVersion=Number(capsule.projectionVersion??0),existingDigest=existing?(existing.projectionDigest??await this.sha256Hex(JSON.stringify(existing.projection))):undefined,existingVersion=Number(existing?.projectionVersion??0);
     if(existing){
       if(incomingVersion<existingVersion)throw Error('BROADCAST_STALE_PROJECTION');
@@ -754,7 +762,8 @@ export class ConnectedApplication {
       if((incomingVersion===existingVersion&&incomingDigest===existingDigest)||seen.includes(bundle.transferId))return existing;
     }
     const normalized:EcoMemberCapsule={...capsule,schemaVersion:1,projectionVersion:incomingVersion,projectionDigest:incomingDigest};
-    await this.saveCached(path,normalized,'RELAY');await this.saveCached(seenPath,[...seen.filter(x=>x!==bundle.transferId).slice(-255),bundle.transferId],'RELAY');
+    ensureOrigin();if(previewOnly)return normalized;
+    await this.saveCached(path,normalized,'RELAY');ensureOrigin();await this.saveCached(seenPath,[...seen.filter(x=>x!==bundle.transferId).slice(-255),bundle.transferId],'RELAY');
     if(typeof window!=='undefined'&&typeof CustomEvent!=='undefined')window.dispatchEvent(new CustomEvent('eco:member-capsule-updated',{detail:{groupId:bundle.groupId,membershipId:own.id,projectionVersion:incomingVersion,transferId:bundle.transferId}}));
     return normalized;
   }
@@ -1221,6 +1230,34 @@ export class ConnectedApplication {
     }catch{}
     return visible;
   }
+  async preparePersonalOffline(refresh=false){
+    const groupId=this.activeGroupId,actor=this.actorId,tenant=this.tenantId;
+    if(!actor||!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const same=()=>{if(groupId!==this.activeGroupId||actor!==this.actorId||tenant!==this.tenantId)throw Error('GROUP_CHANGED');};
+    const base=groupId?'/api/v1/groups/'+encodeURIComponent(groupId):'';
+    const rows:{label:string;present:boolean;at:string|null}[]=[];
+    const pending=this.outbox.list().some(x=>x.actorId===actor&&x.tenantId===tenant&&!['CONFIRMED','CANCELLED'].includes(x.status)&&String((x.payload as any).groupId??'')===String(groupId??''));
+    const request=refresh&&!this.isOffline()&&!pending;
+    const fetchCopy=async(label:string,path:string)=>{
+      same();
+      if(request)await this.request(path,{cache:'no-store'}).catch(()=>null);
+      await this.flushSnapshotWrites();same();
+      const s=await this.readSnapshots.get<any>(this.offlineReadKey(path)).catch(()=>undefined);same();
+      rows.push({label,present:s?.body!=null,at:s?.lastSyncedAt??null});
+      return s?.body;
+    };
+    if(groupId){
+      const me=await fetchCopy('Mon profil dans le groupe',base+'/me');
+      if(!me?.membership&&!me?.isManager)throw Error('FORBIDDEN_SCOPE');
+      if(me.membership?.id)await fetchCopy('Mon relevé',base+'/members/'+encodeURIComponent(me.membership.id)+'/statement');
+      for(const [label,path] of [['Séances','/meetings'],['Rubriques','/rubrics'],['Règlement','/operating-policy'],['Alertes','/notifications'],['Forums de groupe','/community/hubs']] as const)await fetchCopy(label,base+path);
+    }
+    await fetchCopy('Communautés','/api/v1/communities?mine=true');
+    await fetchCopy('Forum global','/api/v1/forum/discovery?order=discovery&page=0');
+    await fetchCopy('Suivis','/api/v1/forum/discovery?order=followed&page=0');
+    await fetchCopy('J’ai / Je veux',this.adRoute()+'/board');
+    return {rows,pending,request};
+  }
   async meetingOfflineCoverage(refresh=false){
     const groupId=this.activeGroupId,actor=this.actorId,tenant=this.tenantId;
     if(!groupId)throw Error('ACTIVE_GROUP_REQUIRED');
@@ -1577,8 +1614,19 @@ export class ConnectedApplication {
   async saveValueDiscoveryProfile(input:any):Promise<any>{return this.request('/api/v1/value-discovery/profile',{method:'PUT',body:JSON.stringify(input)});}
   async valueDiscoverySuggestions(limit=30):Promise<any[]>{const r=await this.request('/api/v1/value-discovery/suggestions?limit='+String(limit)) as any;return r.items??[];}
   async microAds(filters:{locality?:string;type?:'SEEK'|'OFFER';includeClosed?:boolean}={}):Promise<any[]>{if(!this.activeGroupId)return[];const p=new URLSearchParams();if(filters.locality)p.set('locality',filters.locality);if(filters.type)p.set('type',filters.type);if(filters.includeClosed)p.set('includeClosed','1');const r=await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads?'+p) as any;return r.items??[];}
-  async createMicroAd(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads',{method:'POST',body:JSON.stringify(input)});}
-  async microAdAction(id:string,action:'publish'|'close'|'report'|'promote',input:any={}):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:JSON.stringify(input)});}
+  private adRoute(){return '/api/v1/'+(this.activeGroupId?'groups/'+encodeURIComponent(this.activeGroupId)+'/':'')+'micro-ads';}
+  private localAdPath(){return this.adRoute()+'/private-draft';}
+  async localAdDraft(){return this.cached<Record<string,string>>(this.localAdPath());}
+  async keepAdDraft(input:Record<string,string>|null){
+    if(!this.actorId||!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const path=this.localAdPath(),id=this.offlineReadKey(path),actorId=this.actorId,tenantId=this.tenantId;
+    const body=input?{text:String(input.text??'').slice(0,700),category:String(input.category??'').slice(0,120),locality:String(input.locality??'').slice(0,180),type:input.type==='OFFER'?'OFFER':'SEEK',audience:String(input.audience??''),durationDays:String(input.durationDays??'7'),updatedAt:new Date().toISOString()}:null;
+    await this.readSnapshots.save({id,actorId,tenantId,path,body,source:'LOCAL'});
+  }
+  async microAdBoard():Promise<any[]>{const result=await this.request(this.adRoute()+'/board') as any;return result.items??[];}
+  async respondToAd(id:string,input:{kind:string;text?:string;active?:boolean}){return this.request(this.adRoute()+'/board/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify(input)});}
+  async createMicroAd(input:any):Promise<any>{return this.request(this.adRoute(),{method:'POST',body:JSON.stringify(input)});}
+  async microAdAction(id:string,action:'publish'|'close'|'report'|'promote',input:any={}):Promise<any>{return this.request(this.adRoute()+'/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:JSON.stringify(input)});}
   async anticipation():Promise<{items:any[];signals:any[]}>{if(!this.activeGroupId)return{items:[],signals:[]};return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation');}
   async createAnticipationDraft():Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation',{method:'POST',body:'{}'});}
   async transitionAnticipation(id:string,action:'validate'|'complete'|'archive'):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:'{}'});}
@@ -2557,6 +2605,9 @@ export class ConnectedApplication {
   async ecoPulseProfile():Promise<any>{return this.request('/api/v1/pulse/profile');}
   async recordEcoPulse(input:{itemId:string;itemKind:string;action:'IMPRESSION'|'OPEN'|'DWELL_10S'|'COMPLETE'|'SAVE'|'SHARE'|'JOIN'|'RSVP'|'PURCHASE_INTENT'|'SEARCH_CLICK'|'SKIP'|'HIDE'|'NOT_INTERESTED';source:string;groupId?:string;locality?:string;tags?:string[]}):Promise<any>{return this.request('/api/v1/pulse/events',{method:'POST',body:JSON.stringify(input)});}
   async discoverInterestCommunities(input:{q?:string;locality?:string;tags?:string[];limit?:number}={}):Promise<any[]>{const p=new URLSearchParams();if(input.q)p.set('q',input.q);if(input.locality)p.set('locality',input.locality);if(input.tags?.length)p.set('tags',input.tags.join(','));if(input.limit)p.set('limit',String(input.limit));return this.request('/api/v1/communities?'+p);}
+  async forumDiscovery(order:'followed'|'discovery',page:number):Promise<any>{
+    return this.request('/api/v1/forum/discovery?order='+order+'&page='+page);
+  }
   async myInterestCommunities():Promise<any[]>{return this.request('/api/v1/communities?mine=true');}
   async createInterestCommunity(input:{name:string;description?:string;locality?:string;visibility?:'PUBLIC'|'PRIVATE';joinPolicy?:'OPEN'|'REQUEST';tags?:string[]}):Promise<any>{return this.request('/api/v1/communities',{method:'POST',body:JSON.stringify(input)});}
   async interestCommunity(id:string):Promise<any>{return this.request('/api/v1/communities/'+encodeURIComponent(id));}
@@ -2725,6 +2776,10 @@ export class ConnectedApplication {
     const cycleId=String(share.data.cycleId??''),cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===cycleId);if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
     const maxRound=Number(cycle.data.rounds),pots=Number(cycle.data.potsPerRound);if(!Number.isSafeInteger(round)||round<1||round>maxRound)throw Error('TONTINE_ROUND_OUT_OF_RANGE');
     const siblings=(await this.listCompletion('TONTINE_SHARE')).filter(x=>x.id!==shareId&&String(x.data.cycleId??'')===cycleId&&Number(x.data.scheduledRound)===round&&String(x.data.completionState)!=='CANCELLED');if(siblings.length>=pots)throw Error('TONTINE_ROUND_CAPACITY_EXCEEDED');
+    if(cycle.data.equityCalls!=null){
+      const peers=(await this.listCompletion('TONTINE_SHARE')).filter(s=>s.id!==shareId&&s.data.cycleId===cycleId&&s.data.completionState!=='CANCELLED');
+      verifyFunding(cycle.data,round,[...peers.map(s=>Number(s.data.scheduledRound??0)),round],false);
+    }
     return this.transitionCompletion(shareId,'SCHEDULED',expectedVersion,{scheduledRound:round,scheduledSlot:siblings.length+1});
   }
   async serveTontineShare(shareId:string,input:{amount:number;expectedVersion:number;meetingId?:string}):Promise<{entry:LedgerEntry;share:CompletionRecord}>{
@@ -2734,6 +2789,10 @@ export class ConnectedApplication {
     const cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===share.data.cycleId);
     if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
     verifyPot(cycle.data,input.amount,'XAF');
+    if(cycle.data.equityCalls!=null){
+      const parts=(await this.listCompletion('TONTINE_SHARE')).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
+      verifyFunding(cycle.data,Number(share.data.scheduledRound),parts.map(s=>Number(s.data.scheduledRound??0)));
+    }
     const entry:any=await this.patchLocalCashMovement({amount:input.amount,direction:'out',kind:'tontine_benefit',sourceType:'tontine_share',sourceId:shareId,meetingId:input.meetingId,idempotencyKey:key,descriptionCode:'LEDGER_TONTINE_BENEFIT'});
     const data={...share.data,completionState:'SERVED',completionVersion:input.expectedVersion+1,benefitLedgerEntryId:entry.id,servedAt:new Date().toISOString()},next:CompletionRecord={...share,status:'DONE',tags:[...share.tags.filter(x=>!x.startsWith('state:')),'state:SERVED'],data,updatedAt:new Date().toISOString()};
     await this.saveLocalCompletion(next);await this.queueLocal('TONTINE_SERVE_V1',{groupId:this.activeGroupId,shareId,amount:input.amount,expectedVersion:input.expectedVersion,meetingId:input.meetingId??null,currency:'XAF',idempotencyKey:key},key);return{entry,share:next};

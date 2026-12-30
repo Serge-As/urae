@@ -19,3 +19,9 @@ test('Un grand livre partiel, incohérent ou hors groupe ne devient jamais une f
  }
  assert.equal(meetingCash(m,{entries:[],postedCount:0,postedCash:0,cashAccountIds:[]}).closing,0);
 });
+
+test('La variation de caisse explique indépendamment la séance et les autres écritures du groupe',()=>{
+ const s=meetingCash(m,fixture());assert.equal(s.net,1300);assert.equal(s.variation,1100);
+ assert.equal(s.opening+s.net+s.other,s.closing);
+ assert.equal(s.closing+s.late,7500);
+});

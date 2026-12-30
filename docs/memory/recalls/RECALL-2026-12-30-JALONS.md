@@ -5,3 +5,9 @@
 Réutilisation du journal financier, des deux feuilles, de la relecture, de GroupLiveHub, du moteur Completion, du stockage par acteur et du service de marché. Le délai maximal est de 20 secondes, avec libération pour inactivité de 12 secondes. Les frais restent hors principal. Les cinq points portent sur le prix initial du vendeur. Reprendre le suivi dans JALONS.md.
 
 La suite du 30 décembre vérifie aussi le parallélisme de six requêtes. Conserver Promise.all avec capture par ressource et déclenchement différé des erreurs transitoires. Vérifier simultanément audit-p0-pwa-release-atomic et pwa-quota-and-interrupted-install.
+
+J10 • Le module COMMUNITY.MICRO_ADS possède des routes dédiées, les écritures génériques sont refusées. Filtrage à la lecture, signalements hors du fil, compatibilité des annonces de groupe et des liens Marketplace. Les alertes sont calculées lors du chargement, pas de promesse de push.
+
+Étendre la vérification de la tontine à chaque préfixe du calendrier, y compris sur le client déconnecté. Les anciens cycles sans calendrier restent distincts.
+
+Le fil utilise uniquement les communautés consultables. Conserver les limites des données de découverte et les deux emplacements distincts, exclusivement en simulation. Les enregistrements du brouillon local et le téléchargement de caisse n’envoient rien à un tiers.

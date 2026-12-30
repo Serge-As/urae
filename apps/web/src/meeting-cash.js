@@ -28,6 +28,11 @@ export function meetingCash(meeting, ledger) {
   if(posted!==ledger.postedCash)return null;
   report.closing=report.opening+report.inflow-report.outflow+report.other;
   if(![report.opening,report.inflow,report.outflow,report.other,report.late,report.closing].every(Number.isSafeInteger))return null;
+  report.meetingTitle=meeting.title??'';
+  report.closedAt=meeting.closedAt??null;
+  report.net=report.inflow-report.outflow;
+  report.variation=report.closing-report.opening;
+  if(!Number.isSafeInteger(report.net)||!Number.isSafeInteger(report.variation))return null;
   report.pending=(ledger.receipts??[]).filter(x=>x.localPending&&x.meetingId===meeting.id).length;
   report.items.sort((a,b)=>a.at-b.at);report.later.sort((a,b)=>a.at-b.at);
   return report;
@@ -45,6 +50,14 @@ export function cashDetails(report,latest,{el,t,money},opened=false){
     const item=el('div');item.append(el('span',name),el('strong',money(amount)));list.append(item);
   }
   root.append(list);
+  const explain=el('details',undefined,'eco-cash-proof');
+  explain.append(el('summary',t('Pourquoi la caisse a changé','Why the cash balance changed')));
+  const signed=v=>(v>0?'+':'')+money(v);
+  explain.append(line(el,t('Variation due à la séance','Change from this meeting'),signed(r.net)));
+  if(r.other)explain.append(line(el,t('Activité simultanée','Other activity'),signed(r.other)));
+  explain.append(line(el,t('Variation générale','Overall change'),signed(r.variation)));
+  explain.append(el('p',money(r.opening)+' + '+money(r.inflow)+' − '+money(r.outflow)+(r.other?' '+signed(r.other):'')+' = '+money(r.closing),'hint'));
+  root.append(explain);
   if(r.other)root.append(line(el,t('Autres mouvements du groupe pendant cette période','Other concurrent group activity'),money(r.other)));
   const counted=latest?.snapshot?.countedClosing;
   if(Number.isSafeInteger(counted)){
@@ -65,5 +78,19 @@ export function cashDetails(report,latest,{el,t,money},opened=false){
   }
   root.append(el('small',t('Francs CFA · écritures comptabilisées disponibles sur cet appareil. Les saisies en attente sont exclues.','CFA francs · posted entries on this device. Pending entries excluded.')));
   if(r.pending)root.append(line(el,t('Reçus en attente','Pending receipts'),String(r.pending)));
+  const save=el('button',t('Télécharger l’état de caisse','Save cash statement'),'secondary');save.type='button';
+  save.onclick=()=>{
+    const rows=[r.meetingTitle,r.closedAt?t('Clôture du ','Closed on ')+new Date(r.closedAt).toLocaleString(document.documentElement.lang==='en'?'en-CM':'fr-CM'):t('Séance en cours · provisoire','Meeting in progress · provisional')];
+    for(const n of root.children){
+      if(n===save)continue;
+      if(n===list||n===explain){
+        for(const part of n.children)rows.push([...part.children].map(x=>x.textContent).join('  ')||part.textContent);
+      }else rows.push([...n.children].map(x=>x.textContent).join('  ')||n.textContent);
+    }
+    const link=el('a'),url=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/plain;charset=utf-8'}));
+    link.href=url;link.download='Eco-caisse-'+(r.closedAt?new Date(r.closedAt).toISOString().slice(0,10):'provisoire')+'.txt';
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),1800);
+  };
+  root.append(save);
   return root;
 }
