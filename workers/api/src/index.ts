@@ -32,7 +32,7 @@ import { FounderControlStore, type CapabilityHealth } from '../../../packages/fo
 import { FounderAIService } from '../../../packages/founder-ai/src/index.js';
 import { CommercialPreferenceService, preferenceCookie, clearPreferenceCookie, readPreferenceCookie } from '../../../packages/commercial-preferences/src/index.js';
 import { MiscRubricService } from '../../../packages/misc-rubrics/src/index.js';
-import { allocateSavingsYield, splitInterestPool, simulateWorkbookYieldPipeline, allocateCapitalAtWorkYield, allocateCapitalTimeYield, allocateAttributedProductiveYield, SAVINGS_YIELD_POLICY_PRESETS } from '../../../packages/savings-yield/src/index.js';
+import { savingsLoanProof, allocateSavingsYield, splitInterestPool, simulateWorkbookYieldPipeline, allocateCapitalAtWorkYield, allocateCapitalTimeYield, allocateAttributedProductiveYield, SAVINGS_YIELD_POLICY_PRESETS } from '../../../packages/savings-yield/src/index.js';
 import { buildFinancialRecap, buildSessionRecap, buildClosingCarryover } from '../../../packages/recap-engine/src/index.js';
 import { AdManagerService, AD_PLACEMENT_CATALOG, HOUSE_AD_CATALOG, selectAdDelivery } from '../../../packages/ad-manager/src/index.js';
 import { PartnerAdProposalService } from '../../../packages/ad-manager/src/partner-proposals.js';
@@ -89,7 +89,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-seances-inspecteur-20261205';
+const RELEASE_PWA_CACHE='eco-system-v15245-jalons-20261230';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();
@@ -216,7 +216,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
   const timeMachine=new TimeMachineService(repo,kernel);
   const nextOfKin=new NextOfKinService(repo,kernel);
   const anticipation=new AnticipationService(repo,kernel);
-  const microAds=new CommunityMicroAdService(repo,kernel,valueNetwork);
+  const microAds=new CommunityMicroAdService(repo,kernel,valueNetwork,options.interestCommunities);
   const valueDiscovery=new ValueDiscoveryService(repo,kernel);
   const safety=new SafetyCaseService(repo,kernel);
   const trustGraph=new CommitmentTrustGraphService(repo,kernel);
@@ -242,6 +242,17 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     // Stable tenant + group channel. No D1 read is needed merely to route a Live event.
     const channelKey=ctx.tenantId+':'+groupId;
     return{stub:options.liveNamespace.get(options.liveNamespace.idFromName(channelKey)),channelKey};
+  };
+  const assertCellPriority=async(groupId:string,cell:{meetingId?:unknown;membershipId?:unknown;rubricId?:unknown})=>{
+    if(!options.premiumLive||!options.liveNamespace||!cell.meetingId||!cell.membershipId||!cell.rubricId)return;
+    const {stub}=liveStubFor(groupId);
+    const response=await stub.fetch(new Request('https://group-live.internal/cell-priority/check',{method:'POST',
+      body:JSON.stringify({meetingId:cell.meetingId,membershipId:cell.membershipId,rubricId:cell.rubricId,actorId:ctx.actorId})}));
+    // A down Live channel must not suppress an otherwise valid versioned Ledger operation.
+    // In degraded mode the existing compare-and-swap and outbox reconciliation stay authoritative.
+    if(response.status>=500)return;
+    if(response.status===409)throw Error('CELL_PRIORITY_BUSY');
+    if(!response.ok)throw Error('CELL_PRIORITY_UNAVAILABLE');
   };
   const publishLive=async(groupId:string,type:string,idempotencyKey:string,payload:Record<string,string|number|boolean|null>,targetUserId?:string)=>{
     if(!options.premiumLive||!options.liveNamespace)return;
@@ -380,6 +391,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
   const applyFinancialCellTarget=async(input:{groupId:string;meetingId:string;membershipId:string;rubricId:string;targetAmount:number;expectedCurrentAmount?:number;expectedCellVersion?:number;reason:string;idempotencyKey:string;consensusId?:string;consensusVersion?:number;normalizedIntent?:{commandId:string;actorId:string;deviceId:string;deviceSequence:number;effectiveRecordedAtMs:number;clockQuality:'VERIFIED'}})=>{
     const group=await requireGroup(input.groupId,true),meeting=await repo.getMeeting(ctx.tenantId,input.groupId,input.meetingId);if(!meeting||meeting.status==='cancelled')throw Error('MEETING_NOT_FOUND');
     if(!Number.isSafeInteger(input.targetAmount)||input.targetAmount<0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
+    await assertCellPriority(input.groupId,input);
     const beforeAll=await ledger.receiptPositions(ctx.tenantId,input.groupId),beforeSituation=beforeAll.filter(x=>x.membershipId===input.membershipId).reduce((n,x)=>n+x.netAmount,0);
     const state=await financialCellState(input.groupId,input.meetingId,input.membershipId,input.rubricId);
     if(state.current===input.targetAmount){
@@ -933,6 +945,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     return out.sort((a,b)=>String(b.data.deletedAt??b.createdAt).localeCompare(String(a.data.deletedAt??a.createdAt)));
   };
   const visibleWorkspace=async(record:WorkspaceRecord)=>{
+    if(record.moduleId==='COMMUNITY.MICRO_ADS')return false;
     if(record.moduleId.startsWith('NOTIFY.'))return notifications.canReadRecord(record);
     if(record.tags.includes('market-engine')&&record.data.marketScopeId&&!record.groupId)return market.canReadScope(String(record.data.marketScopeId));
     if(!record.groupId)return record.createdBy===ctx.actorId;
@@ -1545,6 +1558,10 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       const ranked=await options.ecoPulse.rank(ctx.actorId,candidates,{locality:url.searchParams.get('locality')??undefined,limit:Number(url.searchParams.get('limit')??12)});
       return json({items:ranked,engine:'ECOPULSE_V1',candidateCount:candidates.length,mode:'BETA_OPEN',sensitiveFeatures:false},200,cors);
     }
+    if(url.pathname==='/api/v1/forum/discovery'&&request.method==='GET'){
+      if(!options.interestCommunities)throw Error('COMMUNITY_STORE_UNAVAILABLE');
+      return json(await options.interestCommunities.forum(ctx.actorId,url.searchParams.get('order')==='followed',Number(url.searchParams.get('page')??0)),200,cors);
+    }
     if(url.pathname==='/api/v1/communities'&&request.method==='GET'){
       if(!options.interestCommunities)throw new Error('COMMUNITY_STORE_UNAVAILABLE');
       if(url.searchParams.get('mine')==='true')return json(await options.interestCommunities.mine(ctx.actorId),200,cors);
@@ -2041,6 +2058,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const contributionRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/contributions\/cash$/);
     if(contributionRoute&&request.method==='POST'){
       const body=await readJson<Record<string,unknown>>(request);
+      await assertCellPriority(contributionRoute[1]!,body);
       const receipt=await ledger.recordCashContribution({tenantId:ctx.tenantId,groupId:contributionRoute[1]!,membershipId:String(body.membershipId??''),amount:finite(body.amount),currency:String(body.currency??'XAF'),meetingId:body.meetingId?String(body.meetingId):undefined,rubricId:body.rubricId?String(body.rubricId):undefined,lateReason:body.lateReason?String(body.lateReason):undefined,approverIds:strArray(body.approverIds),lateAuthorizationId:body.lateAuthorizationId?String(body.lateAuthorizationId):undefined,idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('idem'))});
       const entry=await repo.getLedgerEntry(ctx.tenantId,contributionRoute[1]!,receipt.ledgerEntryId);
       if(entry)await dispatchContributionProjection(contributionRoute[1]!,receipt,entry);
@@ -2099,16 +2117,19 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       const memberRows=[];for(const m of memberships){const u=await repo.getUser(m.userId);memberRows.push({id:m.id,displayName:u?.displayName??m.userId,status:m.status});}
       const accountById=new Map(accounts.map(a=>[a.id,a]));
       const interestByAccount:Record<string,number>={};
-      for(const entry of entries)for(const line of entry.lines){const account=accountById.get(line.accountId);if(account&&/INTEREST.*INCOME|INTEREST_INCOME/i.test(account.code)){interestByAccount[account.code]=(interestByAccount[account.code]??0)+(line.credit-line.debit);}}
+      for(const entry of entries)if(entry.currency==='XAF')for(const line of entry.lines){const account=accountById.get(line.accountId);if(account&&/INTEREST.*INCOME|INTEREST_INCOME/i.test(account.code)){interestByAccount[account.code]=(interestByAccount[account.code]??0)+(line.credit-line.debit);}}
       const ledgerRecoveredInterest=Object.values(interestByAccount).reduce((n,x)=>n+x,0);
       const classicPrincipal=deposits.filter(d=>d.fund==='CLASSIC').reduce((n,d)=>n+d.amount,0),schoolPrincipal=deposits.filter(d=>d.fund==='SCHOOL').reduce((n,d)=>n+d.amount,0);
       const savingsSeries=savingsRubrics.map(r=>{const rows=deposits.filter(d=>d.rubricId===r.id);return{rubricId:r.id,name:r.name,total:rows.reduce((n,d)=>n+d.amount,0),entries:rows.map(d=>({memberId:d.memberId,meetingId:d.meetingId,session:d.session,amount:d.amount}))};});
-      const loanDisbursements=sheetEvents.map(x=>({x,d:x.data??{}})).filter(({d})=>String(d.direction??'').toUpperCase()==='OUT'&&Boolean(d.loanId)&&Boolean(d.meetingId)).map(({x,d})=>({loanId:String(d.loanId),memberId:String(d.membershipId??''),meetingId:String(d.meetingId),session:sessionByMeeting.get(String(d.meetingId))??1,amount:Math.abs(Number(d.amount??0)),rubricId:String(d.rubricId??''),createdAt:String(x.createdAt??x.updatedAt??'')}));
+      const proof=savingsLoanProof(ctx.tenantId,groupId,orderedMeetings,entries,loanRows,sheetEvents);
+      const loanDisbursements=proof.disbursements;
       const distributionPolicyRecord=distributionPolicies.filter(x=>x.status!=='ARCHIVED'&&x.tags.includes('savings-yield-policy')).sort((a,b)=>String(b.updatedAt??b.createdAt).localeCompare(String(a.updatedAt??a.createdAt)))[0];
       const distributionPolicy={eligibilityPolicy:String(distributionPolicyRecord?.data?.eligibilityPolicy??'ALL_DEPOSITS'),classicShareBasisPoints:Number(distributionPolicyRecord?.data?.classicShareBasisPoints??7000),schoolShareBasisPoints:Number(distributionPolicyRecord?.data?.schoolShareBasisPoints??1000),borrowerShareBasisPoints:Number(distributionPolicyRecord?.data?.borrowerShareBasisPoints??0),officeShareBasisPoints:Number(distributionPolicyRecord?.data?.officeShareBasisPoints??2000),reserveShareBasisPoints:Number(distributionPolicyRecord?.data?.reserveShareBasisPoints??0),borrowerWeightMode:String(distributionPolicyRecord?.data?.borrowerWeightMode??'VOLUME_TIME_INTEREST'),eligibleThroughClassic:Number(distributionPolicyRecord?.data?.eligibleThroughClassic??10),eligibleThroughSchool:Number(distributionPolicyRecord?.data?.eligibleThroughSchool??7),poolingMode:String(distributionPolicyRecord?.data?.poolingMode??'POOLED'),residualPolicy:String(distributionPolicyRecord?.data?.residualPolicy??'TIME_WEIGHTED'),recordId:distributionPolicyRecord?.id??null,updatedAt:distributionPolicyRecord?.updatedAt??null};
       const periodRows=loanPeriods.map(x=>({id:x.id,loanId:String(x.data.loanId??''),memberId:String(x.data.membershipId??''),meetingId:String(x.data.meetingId??''),principalPaid:Number(x.data.principalPaid??0),interestPaid:Number(x.data.interestPaid??0),principalAfter:Number(x.data.principalAfter??0),interestAfter:Number(x.data.interestAfter??0),interestNew:Number(x.data.interestNew??0),nextInterestProjected:Number(x.data.nextInterestProjected??0),totalDebtAfter:Number(x.data.totalDebtAfter??0),updatedAt:String(x.updatedAt??x.createdAt??'')}));
       const paymentEvents=new Map<string,{memberId:string;meetingId:string;loanId:string;principalPaid:number;interestPaid:number}>();
+      for(const p of proof.payments)paymentEvents.set(p.ledgerEntryId,p);
       for(const x of sheetEvents){
+        if(x.status==='ARCHIVED'||proof.reversed.has(String(x.data.ledgerEntryId??''))||paymentEvents.has(String(x.data.ledgerEntryId??'')))continue;
         const d=x.data??{},rubricId=String(d.rubricId??''),amount=Math.abs(Number(d.amount??0)),component=repaymentComponent(rubricId),principalPaid=Number(d.principalPaid??(component==='PRINCIPAL'?amount:0)),interestPaid=Number(d.interestPaid??(component==='INTEREST'?amount:0));
         if(principalPaid<=0&&interestPaid<=0)continue;
         const k=String(d.ledgerEntryId??x.id),old=paymentEvents.get(k);
@@ -2117,12 +2138,14 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       }
       const eventPayments=[...paymentEvents.values()],eventPrincipalTotal=eventPayments.reduce((n,x)=>n+x.principalPaid,0),eventInterestTotal=eventPayments.reduce((n,x)=>n+x.interestPaid,0);
       const periodPrincipalTotal=periodRows.reduce((n,x)=>n+x.principalPaid,0),periodInterestTotal=periodRows.reduce((n,x)=>n+x.interestPaid,0);
-      const repayments=(eventPrincipalTotal>0?eventPayments.filter(x=>x.principalPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})):periodRows.filter(x=>x.principalPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})));
-      const interestReceipts=(eventInterestTotal>0?eventPayments.filter(x=>x.interestPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})):periodRows.filter(x=>x.interestPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})));
+      const repayments=proof.hasPrincipal?proof.payments.filter(x=>x.principalPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid,ledgerEntryId:x.ledgerEntryId})):(eventPrincipalTotal>0?eventPayments.filter(x=>x.principalPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})):periodRows.filter(x=>x.principalPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})));
+      const interestReceipts=proof.hasInterest?proof.payments.filter(x=>x.interestPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid,ledgerEntryId:x.ledgerEntryId})):(eventInterestTotal>0?eventPayments.filter(x=>x.interestPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})):periodRows.filter(x=>x.interestPaid>0).map(x=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})));
       // The workbook keeps principal debt and interest debt as two rolling balances.
       // Historical sheet events may predate the canonical loan-period records, so
       // use the strongest available evidence without double-counting the same payment.
-      const recoveredInterest=Math.max(ledgerRecoveredInterest,eventInterestTotal,periodInterestTotal);
+      const largestReported=Math.max(ledgerRecoveredInterest,eventInterestTotal,periodInterestTotal);
+      const hasLedgerInterest=Object.keys(interestByAccount).length>0||proof.hasInterest;
+      const recoveredInterest=hasLedgerInterest?Math.max(0,Object.keys(interestByAccount).length?ledgerRecoveredInterest:proof.payments.reduce((n,x)=>n+x.interestPaid,0)):largestReported;
       const sessionRank=new Map(orderedMeetings.map((m,i)=>[m.id,i+1])),latestPeriodByLoan=new Map<string,(typeof periodRows)[number]>();
       for(const p of periodRows.slice().sort((a,b)=>(sessionRank.get(a.meetingId)??0)-(sessionRank.get(b.meetingId)??0)||a.updatedAt.localeCompare(b.updatedAt)))if(p.loanId)latestPeriodByLoan.set(p.loanId,p);
       const activeLoans=loanRows.filter(x=>['DISBURSED','REPAYING'].includes(String(x.data.completionState??''))||Number(latestPeriodByLoan.get(x.id)?.principalAfter??0)>0||Number(latestPeriodByLoan.get(x.id)?.interestAfter??0)>0);
@@ -2133,12 +2156,15 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
         return{loanId:x.id,memberId:String(x.data.borrowerMembershipId??latest?.memberId??''),rubricId:String(x.data.rubricId??''),title:x.title,principal,interest,nextInterestProjected,totalDue:principal+interest,totalIncludingNextInterest:principal+interest+nextInterestProjected,rateBasisPointsPerPeriod:rate,paymentPriority:String(effectivePolicy.paymentPriority??x.data.paymentPriority??'CAPITAL_FIRST'),interestTiming:timing,policyRevisionId:String(effectivePolicy.policyRevisionId??x.data.policyRevisionId??''),lastAccruedInterest:Number(x.data.lastAccruedInterest??latest?.interestNew??0),interestAppliesToMeetingId:String(x.data.interestAppliesToMeetingId??'')||null,interestAppliesToLabel:String(x.data.interestAppliesToLabel??'')||null,interestSourceClosedMeetingId:String(x.data.interestSourceClosedMeetingId??'')||null};
       }).filter(x=>x.principal>0||x.interest>0||x.nextInterestProjected>0);
       const groupObligations=await receivables.report(groupId),membershipByUser=new Map(memberships.map(m=>[m.userId,m.id])),loanIds=new Set(loanRows.map(l=>l.id)),obligationById=new Map(obligationRows.map(o=>[o.id,o])),otherDebts=groupObligations.filter(x=>x.outstanding>0&&x.currency==='XAF'&&!loanIds.has(String(obligationById.get(x.obligationId)?.sourceId??''))).map(x=>({id:x.obligationId,memberId:membershipByUser.get(String(x.assigneeId??''))??null,title:x.title,status:x.status,amount:x.outstanding,dueAt:x.dueAt??null})),otherDebt=otherDebts.reduce((n,x)=>n+x.amount,0);
-      const outstandingPrincipal=loanDebts.reduce((n,x)=>n+x.principal,0),outstandingInterest=loanDebts.reduce((n,x)=>n+x.interest,0),nextInterestProjected=loanDebts.reduce((n,x)=>n+x.nextInterestProjected,0),totalDebt=outstandingPrincipal+outstandingInterest+otherDebt,totalDebtIncludingNextInterest=totalDebt+nextInterestProjected,totalPrincipalRepaid=Math.max(eventPrincipalTotal,periodPrincipalTotal),totalSavings=deposits.reduce((n,d)=>n+d.amount,0);
+      const outstandingPrincipal=loanDebts.reduce((n,x)=>n+x.principal,0),outstandingInterest=loanDebts.reduce((n,x)=>n+x.interest,0),nextInterestProjected=loanDebts.reduce((n,x)=>n+x.nextInterestProjected,0),totalDebt=outstandingPrincipal+outstandingInterest+otherDebt,totalDebtIncludingNextInterest=totalDebt+nextInterestProjected,totalPrincipalRepaid=proof.hasPrincipal?proof.payments.reduce((n,p)=>n+p.principalPaid,0):Math.max(eventPrincipalTotal,periodPrincipalTotal),totalSavings=deposits.reduce((n,d)=>n+d.amount,0);
       const healthLeft=totalPrincipalRepaid+recoveredInterest-totalDebt,healthRight=totalSavings,healthWithNextLeft=totalPrincipalRepaid+recoveredInterest-totalDebtIncludingNextInterest,warnings:string[]=[];
+      if(largestReported!==recoveredInterest)warnings.push('INTEREST_RECONCILIATION_REQUIRED');
+      if(!hasLedgerInterest&&largestReported>0)warnings.push('LEGACY_INTEREST_WITHOUT_JOURNAL');
+      if(sheetEvents.some(x=>x.data.loanId&&x.data.direction==='OUT'&&!loanDisbursements.some(p=>p.ledgerEntryId===x.data.ledgerEntryId)))warnings.push('LOAN_EVIDENCE_UNCONFIRMED');
       if(recoveredInterest===0)warnings.push('NO_REALIZED_INTEREST_FOUND');
       if(eventInterestTotal!==ledgerRecoveredInterest&&eventInterestTotal>0)warnings.push('INTEREST_SOURCE_VARIANCE:'+String(eventInterestTotal-ledgerRecoveredInterest));
       if(loanDebts.some(x=>x.principal>0&&x.rateBasisPointsPerPeriod<=0))warnings.push('LOAN_RATE_MISSING');
-      return json({generatedAt:new Date().toISOString(),source:'CANONICAL_LEDGER_AND_RECEIPTS',sourceDetail:'LEDGER_RECEIPTS_SHEETS_AND_LOAN_PERIODS',members:memberRows,rubrics:savingsRubrics.map(r=>({id:r.id,name:r.name})),loanDisbursements,distributionPolicy,meetings:orderedMeetings.map((m,i)=>({id:m.id,title:m.title,session:i+1,scheduledAt:m.scheduledAt??m.openedAt,status:m.status})),deposits,savingsSeries,repayments,interestReceipts,loanPeriods:periodRows,loanDebts,otherDebts,totals:{classicPrincipal,schoolPrincipal,totalPrincipal:classicPrincipal+schoolPrincipal,totalSavings,totalPrincipalRepaid,recoveredInterest,outstandingPrincipal,outstandingInterest,nextInterestProjected,otherDebt,totalDebt,totalDebtIncludingNextInterest,cashBalance:Number(ledgerSummary.cashBalance??0)},health:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - TOTAL_CURRENT_DEBT >= TOTAL_SAVINGS',left:healthLeft,right:healthRight,difference:healthLeft-healthRight,passes:healthLeft>=healthRight},healthWithNext:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - (TOTAL_CURRENT_DEBT + NEXT_INTEREST) >= TOTAL_SAVINGS',left:healthWithNextLeft,right:healthRight,difference:healthWithNextLeft-healthRight,passes:healthWithNextLeft>=healthRight},interestByAccount,warnings},200,cors);
+      return json({generatedAt:new Date().toISOString(),source:'CANONICAL_LEDGER_AND_RECEIPTS',sourceDetail:'LEDGER_RECEIPTS_SHEETS_AND_LOAN_PERIODS',loanEvidence:{principal:proof.hasPrincipal,interest:hasLedgerInterest,largestReported},members:memberRows,rubrics:savingsRubrics.map(r=>({id:r.id,name:r.name})),loanDisbursements,distributionPolicy,meetings:orderedMeetings.map((m,i)=>({id:m.id,title:m.title,session:i+1,scheduledAt:m.scheduledAt??m.openedAt,status:m.status})),deposits,savingsSeries,repayments,interestReceipts,loanPeriods:periodRows,loanDebts,otherDebts,totals:{classicPrincipal,schoolPrincipal,totalPrincipal:classicPrincipal+schoolPrincipal,totalSavings,totalPrincipalRepaid,recoveredInterest,outstandingPrincipal,outstandingInterest,nextInterestProjected,otherDebt,totalDebt,totalDebtIncludingNextInterest,cashBalance:Number(ledgerSummary.cashBalance??0)},health:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - TOTAL_CURRENT_DEBT >= TOTAL_SAVINGS',left:healthLeft,right:healthRight,difference:healthLeft-healthRight,passes:healthLeft>=healthRight},healthWithNext:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - (TOTAL_CURRENT_DEBT + NEXT_INTEREST) >= TOTAL_SAVINGS',left:healthWithNextLeft,right:healthRight,difference:healthWithNextLeft-healthRight,passes:healthWithNextLeft>=healthRight},interestByAccount,warnings},200,cors);
     }
 
     const savingsYieldPreview=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/savings-yield\/preview$/);
@@ -2212,6 +2238,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     }
     if(groupExpenseRoute&&request.method==='POST'){
       const groupId=groupExpenseRoute[1]!,body=await readJson<Record<string,unknown>>(request);
+      if(body.scope==='SHEET')await assertCellPriority(groupId,body);
       const expense=await new ExpenseService(repo,kernel,ledger).create(groupId,{amount:finite(body.amount),label:String(body.label??'Dépense'),scope:String(body.scope??'BACKOFFICE') as any,meetingId:body.meetingId?String(body.meetingId):undefined,membershipId:body.membershipId?String(body.membershipId):undefined,rubricId:body.rubricId?String(body.rubricId):undefined,note:body.note?String(body.note):undefined,idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('expense'))});
       if(expense.scope==='SHEET'&&expense.meetingId&&expense.membershipId&&expense.rubricId){
         const meeting=await repo.getMeeting(ctx.tenantId,groupId,expense.meetingId);
@@ -2238,12 +2265,13 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const ledgerRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger$/);
     if(ledgerRoute&&request.method==='GET'){
       const gid=ledgerRoute[1]!;
-      const [summary,entries,receipts]=await Promise.all([
+      const [summary,entries,receipts,accounts]=await Promise.all([
         ledger.summary(ctx.tenantId,gid),
         repo.listLedgerEntries(ctx.tenantId,gid),
-        ledger.receiptPositions(ctx.tenantId,gid)
+        ledger.receiptPositions(ctx.tenantId,gid),repo.listLedgerAccounts(ctx.tenantId,gid)
       ]);
-      return json({summary,entries,receipts,cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,gid)},200,cors);
+      const cashAccountIds=accounts.filter(a=>a.code==='CASH'&&a.currency==='XAF').map(a=>a.id);
+      return json({summary,entries,receipts,cashAccountIds,postedCount:summary.entryCount,postedCash:summary.cashBalance,cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,gid)},200,cors);
     }
     const reverseRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger\/([^/]+)\/reverse$/);
     if(reverseRoute&&request.method==='POST'){
@@ -2451,6 +2479,10 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const commercialAffinities=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/concierge\/commercial-affinities$/);
     if(commercialAffinities&&request.method==='GET')return json(await conciergeLearning.commercialAffinities(commercialAffinities[1]!),200,cors);
 
+    if(request.method==='GET'&&url.pathname==='/api/v1/founder/control/operations'){
+      if(!options.founderControl||!(await isFounderTeamActor()))throw new Error('FOUNDER_TEAM_ONLY');
+      return json(await options.founderControl.operations(),200,cors);
+    }
     if(request.method==='GET'&&url.pathname==='/api/v1/founder/control'){
       if(!options.founderControl||!(await isFounderTeamActor()))throw new Error('FOUNDER_TEAM_ONLY');
       return json(await options.founderControl.snapshot(PRODUCT_MODULES.map(x=>({id:x.id,labelFr:x.labelFr,labelEn:x.labelEn,status:x.status,lot:x.lot,workspace:x.workspace}))),200,cors);
@@ -2531,11 +2563,17 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(url.pathname==='/api/v1/value-discovery/profile'&&request.method==='GET')return json({profile:await valueDiscovery.profile()},200,cors);
     if(url.pathname==='/api/v1/value-discovery/profile'&&request.method==='PUT'){const body=await readJson<any>(request);return json(await valueDiscovery.saveProfile(body),200,cors);}
     if(url.pathname==='/api/v1/value-discovery/suggestions'&&request.method==='GET')return json({items:await valueDiscovery.suggestions(finite(url.searchParams.get('limit'),30))},200,cors);
-    const microAdsBase=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/micro-ads$/);
-    if(microAdsBase&&request.method==='GET')return json({items:await microAds.list(microAdsBase[1]!,{locality:url.searchParams.get('locality')??undefined,type:(url.searchParams.get('type')??undefined) as any,includeClosed:url.searchParams.get('includeClosed')==='1'})},200,cors);
-    if(microAdsBase&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await microAds.create(microAdsBase[1]!,{type:String(body.type??'SEEK') as any,category:String(body.category??''),text:String(body.text??''),locality:String(body.locality??''),contactMode:String(body.contactMode??'CHAT') as any,contactRef:body.contactRef?String(body.contactRef):undefined,durationDays:body.durationDays===undefined?undefined:Number(body.durationDays) as any,customExpiresAt:body.customExpiresAt?String(body.customExpiresAt):undefined}),201,cors);}
-    const microAdAction=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/micro-ads\/([^/]+)\/(publish|close|report|promote)$/);
-    if(microAdAction&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request),[g,id,action]=[microAdAction[1]!,microAdAction[2]!,microAdAction[3]!];return json(action==='publish'?await microAds.publish(g,id):action==='close'?await microAds.close(g,id):action==='report'?await microAds.report(g,id,String(body.reason??'')):await microAds.promote(g,id,{quantity:finite(body.quantity,1),unit:String(body.unit??'unité'),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),currency:String(body.currency??'XAF'),neededBy:body.neededBy?String(body.neededBy):undefined,expiresAt:body.expiresAt?String(body.expiresAt):undefined,evidenceRef:body.evidenceRef?String(body.evidenceRef):undefined}),200,cors);}
+    const boardRoute=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads\/board(?:\/([^/]+))?$/);
+    if(boardRoute&&request.method==='GET'&&!boardRoute[2])return json({items:await microAds.board(boardRoute[1]??'')},200,cors);
+    if(boardRoute&&request.method==='POST'&&boardRoute[2]){
+      const body=await readJson<Record<string,unknown>>(request);
+      return json(await microAds.react(boardRoute[1]??'',boardRoute[2],{kind:String(body.kind??''),text:String(body.text??''),active:body.active!==false}),200,cors);
+    }
+    const microAdsBase=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads$/);
+    if(microAdsBase?.[1]&&request.method==='GET')return json({items:await microAds.list(microAdsBase[1]!,{locality:url.searchParams.get('locality')??undefined,type:(url.searchParams.get('type')??undefined) as any,includeClosed:url.searchParams.get('includeClosed')==='1'})},200,cors);
+    if(microAdsBase&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await microAds.create(microAdsBase[1]??'',{audience:body.audience===undefined?'GROUP':String(body.audience),communityId:String(body.communityId??''),type:String(body.type??'SEEK') as any,category:String(body.category??''),text:String(body.text??''),locality:String(body.locality??''),contactMode:String(body.contactMode??'CHAT') as any,contactRef:body.contactRef?String(body.contactRef):undefined,durationDays:body.durationDays===undefined?undefined:Number(body.durationDays) as any,customExpiresAt:body.customExpiresAt?String(body.customExpiresAt):undefined}),201,cors);}
+    const microAdAction=url.pathname.match(/^\/api\/v1\/(?:groups\/([^/]+)\/)?micro-ads\/([^/]+)\/(publish|close|report|promote)$/);
+    if(microAdAction&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request),[g,id,action]=[microAdAction[1]??'',microAdAction[2]!,microAdAction[3]!];return json(action==='publish'?await microAds.publish(g,id):action==='close'?await microAds.close(g,id):action==='report'?await microAds.report(g,id,String(body.reason??'')):await microAds.promote(g,id,{quantity:finite(body.quantity,1),unit:String(body.unit??'unité'),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),currency:String(body.currency??'XAF'),neededBy:body.neededBy?String(body.neededBy):undefined,expiresAt:body.expiresAt?String(body.expiresAt):undefined,evidenceRef:body.evidenceRef?String(body.evidenceRef):undefined}),200,cors);}
     const anticipationBase=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/anticipation$/);
     if(anticipationBase&&request.method==='GET')return json({items:await anticipation.list(anticipationBase[1]!),signals:await anticipation.signals(anticipationBase[1]!)},200,cors);
     if(anticipationBase&&request.method==='POST')return json(await anticipation.createDraft(anticipationBase[1]!),201,cors);
@@ -2916,7 +2954,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(stockListing&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.setStockListing(stockListing[1]!,stockListing[2]!,{published:Boolean(body.published),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined}),200,cors);}
 
     const stockRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/stock$/);
-    if(stockRoute&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.createStock(stockRoute[1]!,{sku:String(body.sku??''),name:String(body.name??''),quantity:finite(body.quantity),unit:body.unit?String(body.unit):undefined,unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined,published:Boolean(body.published),ownership:body.ownership?String(body.ownership) as any:undefined,ownerRef:body.ownerRef?String(body.ownerRef):undefined,variant:body.variant?String(body.variant):undefined,availableAt:body.availableAt?String(body.availableAt):undefined,availableUntil:body.availableUntil?String(body.availableUntil):undefined,deliveryTerms:body.deliveryTerms?String(body.deliveryTerms):undefined,currency:body.currency?String(body.currency):undefined}),201,cors);}
+    if(stockRoute&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.createStock(stockRoute[1]!,{sellerDiscount:body.sellerDiscount===undefined?undefined:finite(body.sellerDiscount),sku:String(body.sku??''),name:String(body.name??''),quantity:finite(body.quantity),unit:body.unit?String(body.unit):undefined,unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined,published:Boolean(body.published),ownership:body.ownership?String(body.ownership) as any:undefined,ownerRef:body.ownerRef?String(body.ownerRef):undefined,variant:body.variant?String(body.variant):undefined,availableAt:body.availableAt?String(body.availableAt):undefined,availableUntil:body.availableUntil?String(body.availableUntil):undefined,deliveryTerms:body.deliveryTerms?String(body.deliveryTerms):undefined,currency:body.currency?String(body.currency):undefined}),201,cors);}
     const stockAdjust=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/stock\/([^/]+)\/adjust$/);
     if(stockAdjust&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.adjustStock(stockAdjust[1]!,stockAdjust[2]!,finite(body.delta),String(body.reason??'')),200,cors);}
     const quotesRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/quotes$/);
@@ -3046,6 +3084,9 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       return json(await completion.createTontineCycle(tontineCycle[1]!,{
         rubricId:String(body.rubricId??''),name:String(body.name??''),rounds:finite(body.rounds),
         potsPerRound:finite(body.potsPerRound),currency:String(body.currency??'XAF'),
+        equityCalls:body.equityCalls===undefined?undefined:Array.isArray(body.equityCalls)?body.equityCalls.map(x=>finite(x)):[],
+        equityParts:body.equityParts===undefined?undefined:finite(body.equityParts),
+        equityUnit:body.equityUnit===undefined?undefined:finite(body.equityUnit),
         nominalPotAmount:body.nominalPotAmount===undefined?undefined:finite(body.nominalPotAmount)
       }),201,cors);
     }
@@ -3073,13 +3114,13 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       const body=await readJson<Record<string,unknown>>(request);
       const share=(await completion.list(serveShare[1]!,'TONTINE_SHARE')).find(x=>x.id===serveShare[2]!);
       if(!share)throw new Error('TONTINE_SHARE_NOT_FOUND');
-      if(String(share.data.completionState)!=='SCHEDULED')throw new Error('TONTINE_SHARE_NOT_SCHEDULED');
+      await completion.checkBenefit(serveShare[1]!,share,finite(body.amount),String(body.currency??'XAF'),finite(body.expectedVersion));
       const entry=await ledger.recordCashMovement({
         tenantId:ctx.tenantId,groupId:serveShare[1]!,amount:finite(body.amount),currency:String(body.currency??'XAF'),
         direction:'out',counterAccountCode:'MEMBER_FUNDS_LIABILITY',counterAccountType:'liability',
         descriptionCode:'LEDGER_TONTINE_BENEFIT',sourceType:'tontine_share',sourceId:share.id,
         meetingId:body.meetingId?String(body.meetingId):undefined,
-        idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('benefit')),kind:'tontine_benefit'
+        idempotencyKey:'tontine-pot:'+share.id,kind:'tontine_benefit'
       });
       return json({entry,share:await completion.markTontineShareServed(serveShare[1]!,share.id,entry.id,finite(body.expectedVersion))},201,cors);
     }
@@ -3238,6 +3279,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(request.method==='POST'&&url.pathname==='/api/v1/workspaces'){
       const body=await readJson<Record<string,unknown>>(request);
       const moduleId=String(body.moduleId??'').trim(); const title=String(body.title??'').trim();
+      if(moduleId==='COMMUNITY.MICRO_ADS')throw Error('CANONICAL_MICRO_AD_ROUTE_REQUIRED');
       if(moduleId.startsWith('NOTIFY.'))throw Error('CANONICAL_NOTIFICATION_ROUTE_REQUIRED');
       if(!moduleId||!PRODUCT_MODULES.some(x=>x.id===moduleId)) throw new Error('INVALID_MODULE_ID');
       if(!title) throw new Error('WORKSPACE_TITLE_REQUIRED');
@@ -3342,6 +3384,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       }
       if(item.type==='CONTRIBUTION_CASH_RECORDED'){
         const p=item.payload;const groupId=String(p.groupId??'');
+        await assertCellPriority(groupId,p);
         const receipt=await ledger.recordCashContribution({tenantId:ctx.tenantId,groupId,membershipId:String(p.membershipId??''),amount:finite(p.amount),currency:String(p.currency??'XAF'),meetingId:p.meetingId?String(p.meetingId):undefined,rubricId:p.rubricId?String(p.rubricId):undefined,lateReason:p.lateReason?String(p.lateReason):undefined,approverIds:strArray(p.approverIds),lateAuthorizationId:p.lateAuthorizationId?String(p.lateAuthorizationId):undefined,idempotencyKey:item.idempotencyKey});
         const entry=await repo.getLedgerEntry(ctx.tenantId,groupId,receipt.ledgerEntryId);
         if(entry)await dispatchContributionProjection(groupId,receipt,entry);
@@ -3351,6 +3394,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       if(item.type==='FINANCIAL_SHEET_ENTRY_V1'){
         const p=item.payload,groupId=String(p.groupId??''),membershipId=String(p.membershipId??''),meetingId=String(p.meetingId??''),rubricId=String(p.rubricId??''),amount=finite(p.amount),nature=String(p.nature??'');
         await requireGroup(groupId,true);
+        await assertCellPriority(groupId,{membershipId,meetingId,rubricId});
         const membership=await repo.getMembership(ctx.tenantId,groupId,membershipId),meeting=await repo.getMeeting(ctx.tenantId,groupId,meetingId),rubric=await repo.getRubricDefinition(ctx.tenantId,groupId,rubricId);
         if(!membership)throw Error('MEMBERSHIP_NOT_FOUND');if(!meeting||meeting.status==='cancelled')throw Error('MEETING_NOT_FOUND');if(!rubric)throw Error('RUBRIC_NOT_FOUND');
         if(!Number.isSafeInteger(amount)||amount<=0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
@@ -3507,11 +3551,12 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
         await markApplied();return json({accepted:true,stored:true,record},200,cors);
       }
       if(item.type==='TONTINE_SERVE_V1'){
-        const p=item.payload,groupId=String(p.groupId??''),shareId=String(p.shareId??''),key=String(p.idempotencyKey??item.idempotencyKey),amount=finite(p.amount);await requireGroup(groupId,true);
+        const p=item.payload,groupId=String(p.groupId??''),shareId=String(p.shareId??''),key='tontine-pot:'+shareId,amount=finite(p.amount);await requireGroup(groupId,true);
         let share=(await completion.list(groupId,'TONTINE_SHARE')).find(x=>x.id===shareId);if(!share)throw Error('TONTINE_SHARE_NOT_FOUND');
-        let entry=await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,key);
+        let entry=await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,key)??await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,String(p.idempotencyKey??item.idempotencyKey));
+        if(entry&&(entry.sourceId!==share.id||entry.sourceType!=='tontine_share'||entry.currency!==String(p.currency??'XAF')||entry.lines.reduce((n,l)=>n+l.credit,0)!==amount))throw Error('IDEMPOTENCY_CONFLICT');
         if(!entry){
-          if(String(share.data.completionState)!=='SCHEDULED'&&String(share.data.completionState)!=='SERVED')throw Error('TONTINE_SHARE_NOT_SCHEDULED');
+          await completion.checkBenefit(groupId,share,amount,String(p.currency??'XAF'),finite(p.expectedVersion));
           entry=await ledger.recordCashMovement({tenantId:ctx.tenantId,groupId,amount,currency:String(p.currency??'XAF'),direction:'out',counterAccountCode:'MEMBER_FUNDS_LIABILITY',counterAccountType:'liability',descriptionCode:'LEDGER_TONTINE_BENEFIT',sourceType:'tontine_share',sourceId:share.id,meetingId:p.meetingId?String(p.meetingId):undefined,idempotencyKey:key,kind:'tontine_benefit'});
         }
         if(String(share.data.completionState)!=='SERVED')share=await completion.markTontineShareServed(groupId,share.id,entry.id,finite(p.expectedVersion));

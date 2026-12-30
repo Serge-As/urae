@@ -1602,3 +1602,93 @@ body.eco-canopee .group-home-priorities .group-home-priority.is-critical{border-
   color: #9f1239;
   font-weight: 650;
 }
+
+/* 30 décembre • caisse et synthèses du groupe */
+.eco-cash-report{margin:.85rem 0;padding:1rem;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:15px;background:color-mix(in srgb,#1a9678 4%,transparent);font-variant-numeric:tabular-nums;min-width:0}
+.eco-cash-report summary{cursor:pointer;font-weight:720;line-height:1.6}
+.eco-cash-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:.55rem;margin:1rem 0}
+.eco-cash-metrics>div{border-inline-start:3px solid #459a85;padding:.45rem .65rem;min-width:0}
+.eco-cash-metrics>div:last-child{color:#fff;background:#105746;border-radius:9px;border-color:transparent}
+.eco-cash-metrics span,.eco-cash-report small{font-size:.84rem;opacity:.88}
+.eco-cash-metrics strong{display:block;font-size:clamp(1rem,1.6vw,1.25rem);overflow-wrap:anywhere;color:inherit}
+.eco-cash-line{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding:.58rem 0;font-size:.9rem}
+.eco-cash-line strong{margin-inline-start:auto}
+@media(max-width:540px){.eco-cash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.eco-cash-report{padding:.7rem}.eco-cash-metrics>div{padding:.4rem}}
+
+
+.matrix-cell-entry[data-priority-busy="1"] .cell-target-input{cursor:wait!important;outline:2px solid #c87820!important;outline-offset:-1px}
+.matrix-cell-entry .cell-status-rail .eco-priority{display:inline-flex;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;border-radius:8px;background:#d7f3e9;color:#084637;font:650 12px/1.25 system-ui;font-variant-numeric:tabular-nums}
+.matrix-cell-entry[data-priority-busy="1"] .eco-priority{background:#ffebc2;color:#6b3909}
+
+.eco-operations .panel-head{align-items:center;gap:.75rem;flex-wrap:wrap}
+.eco-tab-row{display:flex;flex-wrap:wrap;gap:6px;padding-block:.6rem}
+.eco-tab-row button{min-height:40px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:12px;padding:.54rem .8rem;font-size:.9rem}
+.eco-tab-row button[aria-pressed="true"]{background:#105746!important;color:white!important;border-color:#105746!important}
+.eco-operations .actions{margin-top:.8rem}.eco-operations .eco-cash-metrics{font-variant-numeric:tabular-nums}
+.eco-offer-tag{background:#d8f6e4;color:#075342;border-radius:12px;font-size:.92rem;padding:.45rem .7rem}
+@media(max-width:560px){.eco-tab-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.eco-tab-row button{white-space:normal;height:auto;padding:.5rem;overflow-wrap:anywhere}}
+
+/* Shell. Keep the financial matrix sizing, hidden states and touch navigation independent. */
+body.eco-canopee{--bg:#f3f6f4;--ink:#142e28;--muted:#4c665e;--line:#d9e3dc;--brand:#08624c;--brand-soft:#e3f4ec;font-family:Inter,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body.eco-canopee .auth-screen{background:radial-gradient(ellipse at 12% 20%,#e6f4ed 0,transparent 52%),#f4f6f2;gap:clamp(24px,5vw,84px);padding:clamp(24px,4vw,72px)}
+body.eco-canopee .auth-brand{position:relative;isolation:isolate;overflow:hidden;border-radius:28px;background:linear-gradient(140deg,#083c33,#0e5b48 68%,#146e58);color:#fff;padding:clamp(30px,5vw,72px);width:100%;box-shadow:0 16px 48px #14382f15}
+body.eco-canopee .auth-brand::after,body.eco-canopee .auth-brand::before{content:"";position:absolute;z-index:-1;width:85%;aspect-ratio:1;border-radius:50%;right:-29%;bottom:-48%;border:1px solid #ebce8177;box-shadow:0 0 0 22px #ffffff08,0 0 0 44px #ffffff08,0 0 0 66px #ffffff06;pointer-events:none}
+body.eco-canopee .auth-brand::before{right:-46%;bottom:-21%}
+body.eco-canopee .auth-brand .auth-logo{background:#edce87;color:#113b32;border-radius:18px;font-weight:750;line-height:1;margin:0 0 24px}
+body.eco-canopee .auth-brand strong{font:650 clamp(2.25rem,4.8vw,4.8rem)/1.06 "Segoe UI",system-ui,sans-serif;letter-spacing:-.065em;color:#fff}
+body.eco-canopee .auth-brand p{max-width:21ch;color:#e6f5ee;font-size:clamp(1.12rem,1.9vw,1.6rem);line-height:1.4;margin:1rem 0}
+body.eco-canopee .auth-card{width:100%;max-width:32rem;justify-self:center;padding:clamp(20px,2.4vw,36px);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 50px #173b3110}
+body.eco-canopee .auth-card h1{letter-spacing:-.04em;line-height:1.18;margin-block:1.1rem;font-size:clamp(1.4rem,2.5vw,1.85rem)}
+body.eco-canopee .auth-card :is(#authPassword,#authUsername,#authName,#authSubmit){min-height:46px;border-radius:10px;font-size:1rem}
+body.eco-canopee .auth-card .auth-tabs button.selected,body.eco-canopee .auth-card #authSubmit{background:#075a46;color:white;border-color:#075a46}
+body.eco-canopee .auth-footnote,body.eco-canopee #offlineFirstUseNote{font-size:.82rem;line-height:1.52;color:#465f56}
+body.eco-canopee .topbar{background:#fff;border-top:0;border-bottom:1px solid var(--line);box-shadow:0 2px 14px #143e3107}
+body.eco-canopee .topbar .logo{background:#0c5946;color:white;border:0;box-shadow:inset 0 -3px #d9b76b}
+body.eco-canopee .side-nav{background:#103b32;border-color:#103b32}
+body.eco-canopee .side-nav .nav-btn.active,body.eco-canopee .side-nav .nav-btn.active b{background-color:#daf2e7!important;color:#0c4135!important}
+body.eco-canopee .side-nav .nav-btn.active>span{background:#c5e9d8;color:#0c4135}
+body.eco-canopee .content .page-head h1,body.eco-canopee .cockpit-welcome h1{font-family:"Segoe UI",system-ui,sans-serif;font-weight:690;letter-spacing:-.045em;line-height:1.16}
+body.eco-canopee .content .page-head p,body.eco-canopee .panel-head p{max-width:78ch;line-height:1.53}
+body.eco-canopee .content>.view>.panel,body.eco-canopee .two-col>.panel{border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 16px #1e493907}
+body.eco-canopee .panel-head h2{letter-spacing:-.023em;line-height:1.26}
+body.eco-canopee .form-grid label{font-weight:580;line-height:1.4}
+body.eco-canopee .form-grid label small{font-weight:420}
+body.eco-canopee .form-grid :is(input:not([type=checkbox]):not([type=radio]),select,textarea){border-radius:10px;min-width:0;max-width:100%}
+body.eco-canopee .form-grid :is(input,select,textarea):focus-visible,body.eco-canopee .nav-btn:focus-visible,body.eco-canopee .actions button:focus-visible{outline:3px solid #b08231;outline-offset:3px}
+body.eco-canopee .workspace-tabs button.active{background:#e3f4ec;color:#104738;border-color:#92c6b2}
+body.eco-canopee .sheet-toolbar #individualNext{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+body.eco-canopee .meeting-row{flex-wrap:wrap;gap:.55rem}
+@media(min-width:761px){body.eco-canopee .auth-brand{min-height:clamp(390px,69vh,700px);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;max-width:38rem;justify-self:end;margin:0}}
+@media(max-width:760px){body.eco-canopee .auth-screen{padding:12px;gap:12px;align-content:start}body.eco-canopee .auth-brand{display:flex;align-items:center;gap:14px;padding:18px;border-radius:18px}body.eco-canopee .auth-brand strong{font-size:1.7rem}body.eco-canopee .auth-brand .auth-logo{margin:0;width:42px;height:42px;font-size:22px;border-radius:13px}body.eco-canopee .auth-brand p{display:none}body.eco-canopee .auth-card{max-width:none;padding:18px;border-radius:18px}body.eco-canopee .form-grid input:not([type=checkbox]):not([type=radio]){font-size:16px}body.eco-canopee .sheet-toolbar{flex-wrap:wrap}body.eco-canopee .sheet-toolbar>button{min-height:44px}}
+
+#microAdsCenter{scroll-margin-top:5rem}
+#microAdsCenter>summary{font-weight:750;cursor:pointer;padding-block:.65rem}
+#microAdsCenter .inline-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.6rem;margin:1rem 0}
+#microAdsCenter :is(input,select,textarea){max-width:100%;min-width:0;width:100%}
+#microAdsCenter :is(.form-grid,.inline-form) :is(select,button,input){min-height:44px}
+#microAdsCenter .item{overflow-wrap:anywhere;min-width:0}
+#microAdsCenter .item summary{padding-block:12px;cursor:pointer}
+#microAdsCenter .item .actions{flex-wrap:wrap;gap:.5rem}
+#microAdsCenter .item strong{margin-inline-end:.75rem}
+#microAdsCenter .item .pill{display:inline-block;max-width:100%;white-space:normal}
+
+.eco-welcome{display:grid;gap:1rem;margin-top:.65rem;width:100%;text-align:left}
+.eco-welcome-options{display:flex;gap:.4rem;flex-wrap:wrap}
+body.eco-canopee .eco-welcome-options button{min-height:42px;background:transparent;color:white;border:1px solid #ffffff73;padding:8px 12px;border-radius:24px;line-height:1.3;font-size:.85rem;font-weight:600}
+body.eco-canopee .eco-welcome-options [aria-pressed=true]{background:#e2faed;color:#074637;border-color:transparent}
+#ecoIntroExample{min-height:4.65em;color:white;font-size:1rem;line-height:1.55;max-width:45ch}
+.auth-assist{margin-block:.8rem;text-align:left;font-size:.91rem}
+.auth-assist summary{font-weight:650;cursor:pointer;padding:.6rem 0}
+#ecoAccessResult{display:block;line-height:1.45;margin-top:.5rem}
+@media(max-width:760px){body.eco-canopee .auth-brand{flex-wrap:wrap;gap:8px}.eco-welcome{margin-top:2px;gap:8px}.eco-welcome-options{gap:4px}body.eco-canopee .eco-welcome-options button{font-size:.78rem;min-height:38px;padding-inline:9px}#ecoIntroExample{font-size:.87rem;min-height:0}}
+
+.eco-relay-paths{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.eco-relay-paths button{min-height:64px;font-size:1.12rem;font-weight:700}
+.eco-relay-paths button[aria-pressed=true]{outline:3px solid #20ac82;outline-offset:2px}
+#ecoRelaySovereignWorkspace>section{scroll-margin-top:5rem}
+
+#ecoGlobalForum summary{padding:12px 0;font-size:1.15rem;font-weight:700;cursor:pointer}
+#ecoGlobalForum .actions{display:flex;gap:.5rem;flex-wrap:wrap}
+#ecoGlobalForum .actions [aria-pressed=true]{background:#075a46;color:white}
+#ecoGlobalForum article{overflow-wrap:anywhere}
+#ecoGlobalForum article small{display:block;margin-top:.35rem}

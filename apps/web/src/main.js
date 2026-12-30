@@ -1,3 +1,5 @@
+import {watchCellPriority} from './cell-priority.js';
+import {meetingCash,cashDetails} from './meeting-cash.js';
 import {createVoiceEcho} from './voice-echo.js';
 import {mountRecoveryWorkspace} from './recovery-workspace.js';
 import {readTablePreferences,selectTableMembers,tablePreferenceControls} from './table-preferences.js';
@@ -227,7 +229,79 @@ catch {
     return v;
 } };
 const dateOnly=(v)=>{try{return new Intl.DateTimeFormat(localeTag(uiLocale),{dateStyle:'long'}).format(new Date(v));}catch{return String(v??'');}};
-const meetingLabel=(m)=>tx('Réunion du ','Meeting on ')+dateOnly(m?.scheduledAt??m?.openedAt??m?.createdAt??'');
+  const wordsForGroup=()=>groups.find(g=>g.id===app.activeGroup())?.operatingPolicy?.custom?.terms??{};
+  const groupTerm=(key,fallback)=>String(wordsForGroup()[key]||fallback);
+  const rubricCaption=r=>String(wordsForGroup().labels?.[r.id]||r.name);
+  const groupKindLabel=g=>({
+    association:tx('Association','Association'),rotating_tontine:tx('Tontine Rotative','Rotating savings group'),in_kind_tontine:tx('Tontine Rotative en nature','In-kind rotating savings group'),hybrid:tx('Groupe hybride','Hybrid group')
+  }[g.kind]??g.kind);
+  const governanceLabel=g=>({community:tx('Gestion collective','Collective management'),founder_managed:tx('Gestion par le fondateur','Founder managed'),delegated:tx('Gestion déléguée','Delegated management'),ngo_supported:tx('Accompagnement associatif','Supported group'),hybrid:tx('Gestion mixte','Mixed management')}[g.governanceModel]??g.governanceModel);
+  const termFields=[
+    ['meeting','Séance','Meeting','Réunion'],['meetings','Séances','Meetings','Réunions'],
+    ['share','Part','Share','Nom'],['shares','Parts','Shares','Noms'],
+    ['tontine','Tontine','Savings pool','Cotisation'],['tontines','Tontines','Savings pools','Cotisations'],
+    ['rubric','Rubrique','Category','Caisse'],['rubrics','Rubriques','Categories','Caisses']
+  ];
+  const applyTerms=()=>{
+    const replace=(selector,id,fr,en)=>{
+      const label=groupTerm(id,tx(fr,en));
+      for(const e of document.querySelectorAll(selector)){
+        if(e.textContent!==label)e.textContent=label;
+        if(e.dataset.mobileLabel)e.dataset.mobileLabel=label;
+      }
+    };
+    replace('#sessionsNavBtn b','meetings','Séances','Meetings');
+    replace('#rubricsNavBtn b','rubrics','Rubriques','Categories');
+    replace('[data-view="tontines"] b,#view-tontines .page-head h1','tontines','Tontines','Savings pools');
+    replace('[data-eco-term="share"]','share','Part','Share');
+    replace('[data-eco-term="shares"]','shares','Parts','Shares');
+    replace('[data-eco-term="tontine"]','tontine','Tontine','Savings pool');
+    replace('[data-eco-term="rubric"]','rubric','Rubrique','Category');
+    replace('[data-eco-term="meetings"]','meetings','Séances','Meetings');
+  };
+  function mountTerms(){
+    const box=document.querySelector('#groupTerms'),form=document.querySelector('#termsForm');
+    if(!box||!form)return;
+    const gid=app.activeGroup(),words=wordsForGroup();
+    box.hidden=!gid||!isManager();
+    if(box.hidden){form.replaceChildren();return;}
+    if(form.dataset.gid===gid&&form.dataset.dirty==='1')return;
+    form.dataset.gid=gid;form.dataset.dirty='0';form.replaceChildren();
+    const inputs=[],names=new Map();
+    const add=(label,example,initial)=>{
+      const l=document.createElement('label'),input=document.createElement('input');
+      l.textContent=label;input.placeholder=example;input.maxLength=48;input.value=initial??'';
+      input.oninput=()=>{form.dataset.dirty='1';};l.append(input);form.append(l);return input;
+    };
+    for(const [key,fr,en,example] of termFields)inputs.push([key,add(tx(fr,en),example,words[key])]);
+    for(const rubric of rubrics.filter(r=>r.status!=='ARCHIVED'))names.set(rubric.id,add(rubric.name,tx('Autre nom sur les feuilles','Sheet display name'),words.labels?.[rubric.id]));
+    const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=tx('Enregistrer le vocabulaire','Save group terminology');form.append(save);
+    form.onsubmit=async e=>{
+      e.preventDefault();if(app.activeGroup()!==gid||!isManager())return;save.disabled=true;
+      try{
+        const terms={labels:{...words.labels}};
+        for(const [k,input] of inputs)if(input.value.trim())terms[k]=input.value.trim();
+        const used=new Set();
+        for(const [id,input] of names){
+          const text=input.value.trim();if(text)terms.labels[id]=text;else delete terms.labels[id];
+          const label=(text||rubrics.find(r=>r.id===id)?.name||'').trim().toLocaleLowerCase();
+          if(used.has(label))throw Error(tx('Deux rubriques auraient le même nom.','Two categories would have the same name.'));
+          used.add(label);
+        }
+        const latest=await app.groupOperatingPolicy();
+        if(app.activeGroup()!==gid)return;
+        if(JSON.stringify(latest.custom?.terms??{})!==JSON.stringify(words))throw Error(tx('Le vocabulaire a changé. Relisez la version du groupe.','Group terms changed. Review the current version.'));
+        const updated=await app.updateGroupOperatingPolicy({...latest,custom:{...latest.custom,terms}});
+        if(app.activeGroup()!==gid||updated.id!==gid)return;
+        groups=groups.map(g=>g.id===gid?updated:g);groupPolicy=updated.operatingPolicy;form.dataset.dirty='0';
+        applyTerms();await renderLivingRules(rubrics);
+        renderMeetingMatrix();renderIndividualSheetMatrix();renderAllCanonicalFinancialHosts();
+        await renderMeetings(meetings);
+        toast(navigator.onLine?tx('Vocabulaire enregistré.','Group terminology saved.'):tx('Vocabulaire conservé sur cet appareil. Synchronisation en attente.','Saved on this device. Sync pending.'));
+      }catch(error){fail(error);}finally{save.disabled=false;}
+    };
+  }
+const meetingLabel=(m)=>(wordsForGroup().meeting?groupTerm('meeting','')+' · ':tx('Réunion du ','Meeting on '))+dateOnly(m?.scheduledAt??m?.openedAt??m?.createdAt??'');
 const actorDisplayName=(actorId)=>members.find(m=>m.userId===actorId)?.displayName??actorId;
 // Stable per-account accent, reproducible on offline devices without a D1 read.
 // Labels/IDs remain visible: colour alone is not an identity proof or a lock.
@@ -273,6 +347,14 @@ const fail = (e) => {
         FORBIDDEN_SCOPE: 'Votre compte ne dispose pas de l’autorisation nécessaire pour ce groupe.',
         DURABLE_STORAGE_REQUIRED: 'Le stockage local est indisponible. Cette opération n’a pas été envoyée.',
         INVALID_CONTRIBUTION_AMOUNT: 'Le montant doit être un entier positif en F CFA.',
+        TONTINE_PARTS_FULL: 'Toutes les parts de ce calendrier sont déjà attribuées.',
+        TONTINE_ROUND_UNFUNDED: 'À ce tour, les appels prévus ne financent pas tous les pots. Révisez les dates de remise.',
+        TONTINE_CONTRACT_REQUIRED: 'Le montant de cette part reste à confirmer avant toute remise.',
+        TONTINE_PARTS_INCOMPLETE: 'Vérifiez le nombre de parts et les remises de ce cycle.',
+        TONTINE_MEMBER_IMBALANCE: 'Vérifiez le cumul versé et reçu par chaque participant.',
+        TONTINE_PRINCIPAL_MISMATCH: 'Le principal de chaque part doit correspondre à ses appels cumulés.',
+        TONTINE_MEETING_ALREADY_USED: 'Cette séance est déjà affectée à un autre cycle de la même tontine.',
+        TONTINE_SYNC_REQUIRED: 'Synchronisez les dernières écritures avant de clôturer cette tontine.',
         TONTINE_NOT_PARTICIPATING: 'Ce membre ne participe pas à cette tontine. Vérifiez son inscription et ses parts.',
         TONTINE_ADVANCE_DECLARATION_REQUIRED: 'Ce montant dépasse le cumul dû. Déclarez et confirmez le surplus comme avance pour les prochaines séances.',
         MEMBER_DEBT_SETTLED: 'Ce membre n’a plus de dette exigible. Aucun remboursement supplémentaire n’a été encaissé.',
@@ -281,6 +363,8 @@ const fail = (e) => {
         SPECIALIZED_FINANCIAL_CORRECTION_REQUIRED: 'Cette cellule correspond à un prêt, un remboursement ou une sortie. Pour modifier une opération déjà comptabilisée, ouvrez son dossier spécialisé afin de conserver la dette, la caisse et les preuves cohérentes.',
         INSUFFICIENT_AUTHORIZED_LOAN_FUNDS: 'Le montant du prêt dépasse les fonds que la politique du groupe autorise à prêter (Épargne + Remboursements/Intérêts encaissés disponibles). Aucun décaissement n’a été conservé.',
         INSUFFICIENT_CASH_CONCURRENT: 'Deux décaissements concurrents auraient rendu la caisse négative. Eco-System a annulé avec trace cette tentative : actualisez le solde puis réessayez.',
+        CELL_PRIORITY_BUSY: 'Cette cellule est en cours de saisie par un autre gestionnaire. Vérifiez le montant une fois la cellule libérée.',
+        CELL_PRIORITY_UNAVAILABLE: 'Priorité de saisie indisponible. Vérifiez les écritures en attente avant de réessayer.',
         INSUFFICIENT_CASH: 'La caisse disponible ne suffit pas pour ce décaissement selon la politique actuelle du groupe.',
         MEETING_REQUIRED_FOR_RESTRICTED_LOAN_FUNDING: 'Ce mode de financement des prêts exige de rattacher le décaissement à une séance afin de vérifier les Épargnes et Remboursements autorisés.',
         MEETING_REQUIRED_FOR_SESSION_ONLY_LOAN_FUNDING: 'Le groupe interdit le report des reliquats : choisissez la séance du décaissement.',
@@ -324,6 +408,7 @@ const advancedUI = mountAdvancedUI({
     app, notify: toast, showError: fail, getMembers: () => members, fmt, translate: (fr,en) => tx(fr,en), isManager
 });
 const identityLiveUI = mountIdentityLiveUI({ app, notify: toast, showError: fail, conservationMode: FREE_CONSERVATION_MODE });
+const priorityUI=watchCellPriority({app,selector:p=>financialLiveSelector(p),name:actorDisplayName,notify:toast,t:tx});
 const communityShopUI = mountCommunityShopUI({ app, notify: toast, showError: fail, isManager, fmt, actorName: actorDisplayName });
 const personalShopsUI = mountPersonalShopsUI({app,notify:toast,showError:fail,fmt});
 const openAuthorizedNotice=async notice=>{
@@ -555,7 +640,12 @@ const governedGroupUI=mountGovernedGroupUI({app,getMembers:()=>members,isManager
 const starterKitUI=mountStarterKitUI({app,notify:toast,showError:fail});
 const meetingFinanceGovernanceUI=mountMeetingFinanceGovernanceUI({app,getMembers:()=>members,getMeetings:()=>meetings,getRubrics:()=>rubrics,isManager,notify:toast,showError:fail});
 const anticipationUI=mountAnticipationUI({app,isManager,notify:toast,showError:fail});
-const microAdsUI=mountMicroAdsUI({app,isManager,notify:toast,showError:fail});
+const microAdsUI=mountMicroAdsUI({app,goBoard:()=>go('ecosystem',{anchor:'microAdsCenter',force:true}),isManager,notify:toast,showError:fail});
+window.addEventListener('eco:view-changed',event=>{
+  if(event.detail?.state?.anchor==='microAdsCenter')void microAdsUI.whenMounted().then(ui=>{
+    if(document.querySelector('#view-ecosystem.active')&&location.hash==='#microAdsCenter')ui.open();
+  }).catch(fail);
+});
 const valueDiscoveryUI=mountValueDiscoveryUI({app,notify:toast,showError:fail});
 const walletUI=mountWalletUI({app,notify:toast,showError:fail,navigate:go});
 const memberEnvelopeUI=mountMemberEnvelopeUI({app,notify:toast,showError:fail});
@@ -666,6 +756,7 @@ const renderUniverse = async () => {
     }
 };
 const renderActiveGroup = () => {
+    applyTerms();
     const id = app.activeGroup();
     const group = groups.find(g => g.id === id);
     const root = $('#activeGroupCard');
@@ -675,7 +766,7 @@ const renderActiveGroup = () => {
         return;
     }
     root.className = 'item';
-    root.innerHTML = html`<strong>${group.name}</strong><p>${group.kind} · ${group.governanceModel}</p><small>${tx('Créé le','Created on')} ${date(group.createdAt)}</small>`;
+    root.innerHTML = html`<strong>${group.name}</strong><p>${groupKindLabel(group)} · ${governanceLabel(group)}</p><small>${tx('Créé le','Created on')} ${date(group.createdAt)}</small>`;
 };
 const renderGroupSelector = () => {
     const sel = $('#activeGroupSelect');
@@ -715,7 +806,7 @@ const renderGroups = async (providedGroups) => {
     for (const g of groups) {
         const a = document.createElement('article');
         a.className = 'item';
-        a.innerHTML = html`<strong>${g.name}</strong><p class="hint">${g.kind} · ${g.governanceModel}</p>`;
+        a.innerHTML = html`<strong>${g.name}</strong><p class="hint">${groupKindLabel(g)} · ${governanceLabel(g)}</p>`;
         const b = document.createElement('button');
         b.className = 'primary';
         b.textContent = g.id === app.activeGroup() ? tx('Groupe actif','Active group') : tx('Sélectionner','Select');
@@ -869,7 +960,7 @@ document.querySelector('#memberTrashBtn')?.addEventListener('click',()=>void(asy
     try{await app.moveToTrash('MEMBER',m.id);await renderMembers();await renderTrash();toast(tx('Membre placé dans la corbeille.','Member moved to trash.'));}catch(e){fail(e);}
 })());
 
-const renderMeetings = async providedMeetings => {
+const renderMeetings = async (providedMeetings,justClosed) => {
     const stagedMeetings = stagedGroupRender?.meetings;
     if (stagedGroupRender && providedMeetings === undefined) stagedGroupRender.meetings = undefined;
     meetings = (providedMeetings??stagedMeetings??await app.listMeetings(stagedGroupRender?.snapshotOnly ? {snapshotOnly:true} : {})).filter(x=>x.status!=='cancelled');
@@ -894,9 +985,9 @@ const renderMeetings = async providedMeetings => {
             b.textContent = tx('Clôturer','Close');
             b.onclick = async () => { try {
                 clearFail();
-                await app.closeMeeting(m.id);
-                await renderMeetings();
-                toast(tx('Clôture enregistrée comme checkpoint.','Closing recorded as a checkpoint.'));
+                const closed=await app.closeMeeting(m.id);
+                await renderMeetings(meetings.map(x=>x.id===closed.id?closed:x),closed.id);
+                toast(navigator.onLine?tx('Séance clôturée. Vérifiez la caisse.','Session closed. Check cash.'):tx('Clôture locale en attente de synchronisation.','Local closing awaiting sync.'));
             }
             catch (e) {
                 fail(e);
@@ -908,6 +999,18 @@ const renderMeetings = async providedMeetings => {
             const remove=document.createElement('button');remove.type='button';remove.className='link-btn';remove.textContent=tx('Corbeille','Trash');remove.onclick=()=>void(async()=>{if(!confirm(tx('Mettre cette séance à la corbeille ? Elle reste restaurable pendant 6 mois et aucune écriture financière n’est supprimée.','Move this meeting to trash? It remains restorable for 6 months and no financial entry is deleted.')))return;try{await app.moveToTrash('MEETING',m.id);await renderMeetings();await renderTrash();toast(tx('Séance placée dans la corbeille.','Meeting moved to trash.'));}catch(e){fail(e);}})();a.append(edit,remove);
         }
         root.append(a);
+        if(isManager()&&m.status==='closed'){
+            const groupId=app.activeGroup(),report=document.createElement('div');
+            const show=async()=>{
+              const [state,counts]=await Promise.all([app.ledger().catch(()=>null),app.cashboxReconciliations().catch(()=>[])]);
+              if(!report.isConnected||app.activeGroup()!==groupId||!isManager())return;
+              const count=counts.filter(x=>x.meetingId===m.id).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+              const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
+              report.replaceChildren(cashDetails(meetingCash(m,state),count,{el,t:tx,money:fmt},true));
+            };
+            const read=document.createElement('button');read.type='button';read.className='secondary';read.textContent=tx('État de caisse','Cash statement');read.onclick=()=>void show().catch(fail);
+            a.append(read);root.append(report);if(justClosed===m.id)void show().catch(fail);
+        }
         const o = document.createElement('option');
         o.value = m.id;
         o.textContent = `${meetingLabel(m)} · ${m.status}`;
@@ -1450,11 +1553,12 @@ const submitFinancialCellElement=async validate=>{
     const stateLine=holder?.querySelector?.('.cell-save-state');
     const currentLabel=holder?.querySelector?.('.cell-current');
     if(!holder||!input||!stateLine||!currentLabel)return;
+    if(priorityUI.blocked(holder))return;
     const membershipId=String(holder.dataset.membershipId??''),rubricId=String(holder.dataset.rubricId??''),meetingId=String(holder.dataset.meetingId??'');
     const member=members.find(x=>x.id===membershipId),rubric=rubrics.find(x=>x.id===rubricId);
     if(!member||!rubric||!meetingId){traceFinancialCell('CELL_FAIL',{membershipId,rubricId,meetingId,error:'CELL_CONTEXT_NOT_FOUND'});fail(new Error('CELL_CONTEXT_NOT_FOUND'));return;}
     const cellKey=financialCellKey(membershipId,rubricId,meetingId),wrap=holder.closest('.matrix-wrap'),wrapState=wrap?{left:wrap.scrollLeft,top:wrap.scrollTop}:null;
-    const clearRemoteDraft=()=>{void Promise.resolve(identityLiveUI.publishSignal?.('FINANCIAL_DRAFT_CLEAR',{kind:'FINANCIAL_CELL',meetingId,membershipId,rubricId})).catch(()=>{});};
+    const clearRemoteDraft=()=>{void Promise.resolve(identityLiveUI.publishSignal?.('FINANCIAL_DRAFT_CLEAR',{kind:'FINANCIAL_CELL',priority:1,meetingId,membershipId,rubricId})).catch(()=>{});};
     if(holder.dataset.submitting==='1'){traceFinancialCell('CELL_SUBMIT_BUSY',{cellKey});return;}
     holder.classList.remove('is-conflict');holder.dataset.submitting='1';
     let localComplete;const localSubmission={meetingId,membershipId,done:new Promise(resolve=>{localComplete=resolve;})};financialLocalSubmissions.set(cellKey,localSubmission);
@@ -1669,7 +1773,7 @@ const makeFinancialEntryCell=({member,rubric,meetingId,editable=true})=>{
     const restoredDraft=financialCellDrafts.get(persistentCellKey);if(restoredDraft!==undefined)input.value=String(restoredDraft);
     let typingTimer=0,typingActive=false,lastTypingSignal=0,draftAnnounced=false;
     const liveSignalsEnabled=Boolean(identityLiveUI?.publishSignal);
-    const signalPayload=()=>({kind:'FINANCIAL_CELL',meetingId,membershipId:member.id,rubricId:rubric.id});
+    const signalPayload=()=>({kind:'FINANCIAL_CELL',priority:1,meetingId,membershipId:member.id,rubricId:rubric.id});
     const sendSignal=type=>{if(liveSignalsEnabled)void Promise.resolve(identityLiveUI.publishSignal(type,signalPayload())).catch(()=>{});};
     const stopTyping=()=>{if(typingTimer){clearTimeout(typingTimer);typingTimer=0;}if(typingActive){typingActive=false;sendSignal('TYPING_STOP');}};
     const announceDraft=()=>{if(!input.value.trim()){if(draftAnnounced){draftAnnounced=false;sendSignal('FINANCIAL_DRAFT_CLEAR');}return;}if(!draftAnnounced){draftAnnounced=true;sendSignal('FINANCIAL_DRAFT');}};
@@ -1709,6 +1813,7 @@ const makeFinancialEntryCell=({member,rubric,meetingId,editable=true})=>{
         void reviewBeforeEntering();
         return;
       }
+      if(priorityUI.blocked(holder))return;
       sendSignal('CELL_FOCUS');announceDraft();loadEntryPosition();
     });
     input.addEventListener('input',()=>{saveFinancialCellDraft(persistentCellKey,input.value);announceDraft();if(!typingActive||Date.now()-lastTypingSignal>=1000){typingActive=true;lastTypingSignal=Date.now();sendSignal('TYPING');}if(typingTimer)clearTimeout(typingTimer);typingTimer=setTimeout(stopTyping,2500);});
@@ -1723,7 +1828,7 @@ const makeFinancialEntryCell=({member,rubric,meetingId,editable=true})=>{
     if(financialLocalSubmissions.has(persistentCellKey))holder.dataset.submitting='1';
     const dictation=createCellDictationButton(input,{label:memberDisplay(member)+' · '+rubric.name,getScope:()=>String(app.currentActor())+'|'+String(app.activeGroup())});
     rail.append(liveLine,stateLine);
-    holder.append(input,dictation,validate,rail);return holder;
+    holder.append(input,dictation,validate,rail);priorityUI.bind(holder);return holder;
 };
 
 const ensureMatrixMeeting=()=>{
@@ -1934,7 +2039,7 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
       table.classList.toggle('member-col-expanded',mobileMemberColExpanded);colToggle.setAttribute('aria-pressed',String(mobileMemberColExpanded));
       colToggle.onclick=event=>{event.stopPropagation();mobileMemberColExpanded=!mobileMemberColExpanded;table.classList.toggle('member-col-expanded',mobileMemberColExpanded);colToggle.setAttribute('aria-pressed',String(mobileMemberColExpanded));};
       memberHead.append(colToggle);hr.append(memberHead);
-      for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(r.name,'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
+      for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(rubricCaption(r),'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
       const totalHead=document.createElement('th');totalHead.textContent=columnGroups.length>1?tx('Total général membre','Member grand total'):tx('Total membre','Member total');hr.append(totalHead);head.append(hr);table.append(head);
       for(const m of displayMembers){
         const tr=document.createElement('tr'),number=document.createElement('th'),name=document.createElement('th');number.className='member-number-column';number.textContent=String(Number(m.memberNumber)||'—');name.replaceChildren(contextLink(String(m.displayName??''),'member',m.id));const roles=document.createElement('small');roles.textContent=m.roles.join(', ');name.append(roles);name.title=String(m.displayName??'')+(m.roles.length?' · '+m.roles.join(', '):'');tr.append(number,name);const rowTotal=activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0);
@@ -1974,8 +2079,8 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
     }
     const member=activeMembers.find(x=>x.id===membershipId);
     if(!member){root.innerHTML='<div class="empty-state">'+tx('Aucune fiche individuelle accessible.','No individual sheet available.')+'</div>';return;}
-    hr.append(document.createElement('th'));hr.firstChild.textContent=tx('Séance','Meeting');
-    for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(r.name,'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
+    hr.append(document.createElement('th'));hr.firstChild.textContent=groupTerm('meeting',tx('Séance','Meeting'));
+    for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(rubricCaption(r),'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
     const totalHead=document.createElement('th');totalHead.textContent=columnGroups.length>1?tx('Total général séance','Meeting grand total'):tx('Total séance','Meeting total');hr.append(totalHead);head.append(hr);table.append(head);
     const activeMeetings=meetings.filter(x=>x.status!=='cancelled').slice().sort((a,b)=>String(a.scheduledAt??a.openedAt).localeCompare(String(b.scheduledAt??b.openedAt)));
     for(const meeting of activeMeetings){
@@ -2007,6 +2112,14 @@ const renderIndividualSheetMatrix=()=>{
     const previous=select.value;select.replaceChildren();const visible=isManager()?activeFinancialMembers():activeFinancialMembers().filter(x=>x.userId===app.currentActor());
     for(const m of visible){const o=document.createElement('option');o.value=m.id;o.textContent=m.displayName;select.append(o);}
     if(previous&&visible.some(x=>x.id===previous))select.value=previous;else if(!select.value&&visible[0])select.value=visible[0].id;
+    select.dataset.current=select.value;
+    const next=visible[select.selectedIndex+1],button=document.getElementById('individualNext');
+    button.hidden=!next||!isManager();button.dataset.id=next?.id||'';
+    button.textContent=next?tx('Suivant · ','Next · ')+(next.memberNumber??select.selectedIndex+2)+' · '+next.displayName:'';
+    document.getElementById('individualFinish').hidden=!isManager();
+    const off=document.getElementById('ecoOfflineStatus');
+    if(off.dataset.scope!==dashboardScope()){off.dataset.scope=dashboardScope();document.getElementById('meetingOfflineResult').textContent='';off.open=false;}
+    off.hidden=!isManager();
     renderCanonicalFinancialTable({root,mode:'individual',membershipId:select.value,showToolbar:false,editable:isManager()});
 };
 const renderAllCanonicalFinancialHosts=scope=>{
@@ -2023,7 +2136,66 @@ window.addEventListener('eco:financial-data-changed',event=>{
   if(detail.soft&&detail.meetingId&&detail.membershipId&&detail.rubricId){patchFinancialDomCell(detail);return;}
   renderMeetingMatrix();renderIndividualSheetMatrix();renderAllCanonicalFinancialHosts();
 });
-document.querySelector('#individualSheetMember')?.addEventListener('change',renderIndividualSheetMatrix);
+let reviewingMember=false;
+const moveIndividual=async target=>{
+  const select=document.getElementById('individualSheetMember');
+  if(!select||reviewingMember)return;
+  const current=select.dataset.current,gid=app.activeGroup(),actor=app.currentActor();
+  if(current)select.value=current;
+  if(!current||!isManager()){if(target)select.value=target;renderIndividualSheetMatrix();return;}
+  reviewingMember=true;select.disabled=true;
+  try{
+    await Promise.all([...financialLocalSubmissions.values()].filter(s=>s.membershipId===current).map(s=>s.done));
+    if(gid!==app.activeGroup()||actor!==app.currentActor())return;
+    const dirty=[...document.querySelectorAll('#individualSheetMatrix .cell-target-input')].find(e=>e.value.trim());
+    if(dirty){dirty.focus();toast(tx('Validez ou effacez le montant en cours avant de changer de membre.','Confirm or clear the amount before switching members.'));return;}
+    if(!await ensureFinancialWorkUI().finish())return;
+    if(gid!==app.activeGroup()||actor!==app.currentActor())return;
+    if(target==='@sheet'){document.getElementById('meetingSheetViewBtn')?.click();return;}
+    if(target&&[...select.options].some(o=>o.value===target))select.value=target;
+    renderIndividualSheetMatrix();
+  }catch(error){fail(error);}finally{reviewingMember=false;select.disabled=false;}
+};
+document.querySelector('#individualSheetMember')?.addEventListener('change',e=>void moveIndividual(e.target.value));
+document.querySelector('#individualNext')?.addEventListener('click',()=>void moveIndividual(document.getElementById('individualNext').dataset.id));
+document.querySelector('#individualFinish')?.addEventListener('click',()=>void moveIndividual(null));
+document.querySelector('#individualReturn')?.addEventListener('click',()=>void moveIndividual('@sheet'));
+const checkPersonalOffline=async refresh=>{
+  const scope=dashboardScope(),output=document.getElementById('personalOfflineList'),buttons=document.querySelectorAll('#ecoPersonalOffline button');
+  buttons.forEach(b=>b.disabled=true);output.textContent=tx('Vérification en cours…','Checking…');
+  try{
+    const {rows,pending}=await app.preparePersonalOffline(refresh);if(scope!==dashboardScope())return;
+    const head=document.createElement('strong');head.textContent=rows.filter(r=>r.present).length+' / '+rows.length+tx(' copies disponibles',' copies available');
+    output.replaceChildren(head);
+    if(pending){const warning=document.createElement('p');warning.textContent=tx('Certaines saisies attendent la synchronisation. Copies actuelles conservées.','Pending changes. Existing copies retained.');output.append(warning);}
+    for(const row of rows){
+      const line=document.createElement('p');line.className='hint';
+      line.textContent=row.label+' · '+(!row.present?tx('Indisponible','Unavailable'):row.at?new Date(row.at).toLocaleString():tx('Copie locale','Local copy'));
+      output.append(line);
+    }
+  }catch{if(scope===dashboardScope())output.textContent=tx('Vérification impossible. Les copies existantes sont conservées.','Check failed. Existing copies retained.');}finally{buttons.forEach(b=>b.disabled=false);}
+};
+document.getElementById('personalOfflineLoad').onclick=()=>void checkPersonalOffline(true);
+document.getElementById('personalOfflineRead').onclick=()=>void checkPersonalOffline(false);
+window.addEventListener('eco:context-changed',()=>{document.getElementById('personalOfflineList').replaceChildren();});
+const checkOffline=async refresh=>{
+  const result=document.getElementById('meetingOfflineResult'),gid=app.activeGroup(),actor=app.currentActor();
+  if(!isManager()||!result)return;
+  const button=document.getElementById('prepareMeetingOffline');
+  if(button.disabled)return;
+  button.disabled=true;result.textContent=tx('Vérification des données enregistrées…','Checking saved data…');
+  try{
+    const {rows,canRead}=await app.meetingOfflineCoverage(refresh);
+    if(app.activeGroup()!==gid||actor!==app.currentActor())return;
+    const missing=rows.filter(row=>!row.available),stale=rows.filter(row=>row.available&&(!row.at||Date.now()-Date.parse(row.at)>86400000));
+    result.textContent=(rows.length-missing.length)+' / '+rows.length+tx(' dossiers disponibles localement. ',' datasets available locally. ')+
+      (missing.length?tx('À télécharger · ','Missing · ')+missing.map(r=>r.label).join(', ')+'. ':'')+
+      (stale.length?tx('Plus de 24 h · ','Older than 24 h · ')+stale.map(r=>r.label).join(', ')+'. ':'')+
+      (refresh&&!canRead?tx('Copie conservée. Vérifiez le réseau et les saisies en attente.','Copy retained. Check connection and pending changes.'):'');
+  }catch(e){if(gid===app.activeGroup()&&actor===app.currentActor())result.textContent=tx('Données non vérifiables sur cet appareil.','Unable to verify local data.');}finally{button.disabled=false;}
+};
+document.querySelector('#prepareMeetingOffline')?.addEventListener('click',()=>void checkOffline(true));
+document.querySelector('#checkMeetingOffline')?.addEventListener('click',()=>void checkOffline(false));
 document.querySelector('#meetingSheetViewBtn')?.addEventListener('click',()=>{document.querySelector('#meetingMatrixPanel').hidden=false;document.querySelector('#individualSheetsMode').hidden=true;document.querySelector('#meetingSheetViewBtn').classList.add('active');document.querySelector('#individualSheetsViewBtn').classList.remove('active');renderMeetingMatrix();});
 document.querySelector('#individualSheetsViewBtn')?.addEventListener('click',()=>{document.querySelector('#meetingMatrixPanel').hidden=true;document.querySelector('#individualSheetsMode').hidden=false;document.querySelector('#individualSheetsViewBtn').classList.add('active');document.querySelector('#meetingSheetViewBtn').classList.remove('active');renderIndividualSheetMatrix();});
 window.addEventListener('eco:render-two-sheets',()=>{renderMeetingMatrix();renderIndividualSheetMatrix();});
@@ -2084,6 +2256,7 @@ const renderLivingRules = async (providedRubrics, options = {}) => {
     }
     catch { }
     rubrics = providedRubrics??stagedRubrics??await app.listRubrics({snapshotOnly:effectiveSnapshotOnly});
+    mountTerms();applyTerms();
     const root = $('#rubricList');
     root.replaceChildren();
     const rselect = $('#contributionRubric');
@@ -2092,7 +2265,7 @@ const renderLivingRules = async (providedRubrics, options = {}) => {
     pselect.replaceChildren();
     const none = document.createElement('option');
     none.value = '';
-    none.textContent = tx('Sans rubrique','No rubric');
+    none.textContent = wordsForGroup().rubric?'— '+groupTerm('rubric',''):tx('Sans rubrique','No rubric');
     rselect.append(none);
     if (!rubrics.length) {
         root.innerHTML = `<div class="empty-state">${tx('Aucune rubrique personnalisée. Décrivez par exemple la collation de ce groupe.','No custom rubric. Describe, for example, how this group handles refreshments.')}</div>`;
@@ -2102,7 +2275,7 @@ const renderLivingRules = async (providedRubrics, options = {}) => {
         const a = document.createElement('article');
         a.className = 'item'+(r.status==='ARCHIVED'?' is-archived':'');
         const m = r.operatingModel;
-        const rubricLink=document.createElement('button');rubricLink.type='button';rubricLink.className='link-btn';rubricLink.dataset.detailType='rubric';rubricLink.dataset.detailId=r.id;rubricLink.textContent=r.name;a.append(rubricLink);
+        const rubricLink=document.createElement('button');rubricLink.type='button';rubricLink.className='link-btn';rubricLink.dataset.detailType='rubric';rubricLink.dataset.detailId=r.id;rubricLink.textContent=rubricCaption(r);a.append(rubricLink);
         if(r.status==='ARCHIVED'){const archived=document.createElement('span');archived.className='pill';archived.textContent=tx('Archivée · données conservées','Archived · data preserved');a.append(archived);}
         const written=document.createElement('p');written.className='hint';written.textContent='Écrit : '+(m?.writtenRule||'—');a.append(written);
         const practice=document.createElement('p');practice.className='hint';practice.textContent='Pratique : '+(m?.observedPractice||'—');a.append(practice);
@@ -2813,6 +2986,7 @@ document.querySelector('#urgentNotificationsRefreshBtn')?.addEventListener('clic
 document.querySelector('#urgentNotificationsAllBtn')?.addEventListener('click',()=>{go('inbox',{anchor:'notificationCenterPanel',force:true});setTimeout(()=>document.querySelector('#notificationCenterPanel')?.scrollIntoView({behavior:'smooth',block:'start'}),120);});
 const renderNotificationCenter=async(options={})=>{
   if(!document.querySelector('#view-inbox.active'))return;
+  void microAdsUI.refresh();
   await notificationCenterUI.refresh(options);
 };
 document.querySelector('#notificationCenterRefreshBtn')?.addEventListener('click',()=>void renderNotificationCenter());
@@ -3206,6 +3380,7 @@ const refreshGroupContext = async (providedGroups) => {
     personalShopsUI.clearForContext?.();
     const refreshPersonalShops=personalShopsUI.captureRefresh?.();
     notificationCenterUI.clearForContext?.();
+    microAdsUI.clearForContext?.();
     ecoCareUI.clearForContext?.();
     governedGroupUI.clearForContext?.();
     economicExperimentsUI.clearForContext?.();
@@ -3408,7 +3583,7 @@ const renderGlobalSearch = () => { const q = val('globalSearch').toLowerCase(); 
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'search-hit';
-    b.innerHTML = html`<strong>${g.name}</strong><small>Groupe · ${g.kind}</small>`;
+    b.innerHTML = html`<strong>${g.name}</strong><small>Groupe · ${groupKindLabel(g)}</small>`;
     b.onclick = async () => { app.selectGroup(g.id); await refreshGroupContext(); go('dashboard'); };
     root.append(b);
 } for (const m of ms) {
@@ -4235,6 +4410,41 @@ async function showStatement(membershipId){
     exportButton.onclick=()=>{const rows=[['Date / heure','Séance','Rubrique','Nature','Auteur','Montant saisi','Montant net','Motif(s) de modification'],...statement.receipts.map(r=>[r.receivedAt,r.meetingTitle??'Sans séance',r.rubricName??'Sans rubrique',r.financialNature??'CONTRIBUTION',r.receivedByName??r.receivedBy,r.amount.amount,r.netAmount,(r.corrections??[]).map(c=>c.reason??'').filter(Boolean).join(' | ')])];const cell=value=>'"'+String(value??'').replace(/^[\s]*[=+@\-]/,"'$&").replaceAll('"','""')+'"';const blob=new Blob(['\ufeff'+rows.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`releve-${membershipId}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
     const print=document.createElement('button');print.textContent=tx('Imprimer / PDF','Print / PDF');print.onclick=()=>window.print();const close=document.createElement('button');close.textContent=tx('Fermer','Close');close.onclick=()=>dialog.close();dialog.append(exportButton,print,close);document.body.append(dialog);dialog.showModal();
 }
+const welcomeOptions={
+  association:['Saisissez les cotisations, suivez les dettes et contrôlez la caisse à la fin de chaque séance.','Record contributions, track debts and check cash at the end of each meeting.'],
+  tontine:['Organisez les tours et vérifiez, pour chaque membre, le total versé et le total reçu hors frais.','Plan turns and check how much each member paid and received, excluding fees.'],
+  member:['Consultez vos versements et vos prochaines échéances. Avec Eco Relay, recevez votre relevé même sans Internet.','Check your payments and upcoming dues. Use Eco Relay to receive your statement without internet access.']
+};
+for(const button of document.querySelectorAll('[data-eco-intro]'))button.onclick=()=>{
+  for(const option of document.querySelectorAll('[data-eco-intro]'))option.setAttribute('aria-pressed',String(button===option));
+  document.getElementById('ecoIntroExample').textContent=tx(...welcomeOptions[button.dataset.ecoIntro]);
+};
+const accessCheck=document.getElementById('ecoAccessCheck'),accessResult=document.getElementById('ecoAccessResult'),accessReceipt=document.getElementById('ecoAccessReceipt');
+accessCheck.onclick=async()=>{
+  accessCheck.disabled=true;accessReceipt.hidden=true;accessResult.textContent=tx('Vérification en cours…','Checking…');
+  const check={at:new Date().toISOString(),version:document.querySelector('.version-badge')?.textContent?.trim(),network:navigator.onLine?'unknown':'offline',cache:'unknown',storage:'unknown'};
+  const describe=[],controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+  try{
+    if(navigator.onLine){
+      try{
+        const result=await fetch('/health',{cache:'no-store',credentials:'omit',signal:controller.signal,redirect:'error'});
+        const data=await result.json();check.network=result.ok&&typeof data.version==='string'?'ready':'unavailable';
+      }catch{check.network=controller.signal.aborted?'slow':'unavailable';}
+    }
+    describe.push(check.network==='ready'?tx('Serveur accessible.','Service reachable.'):check.network==='offline'?tx('Appareil hors ligne.','Device offline.'):check.network==='slow'?tx('Le serveur tarde à répondre.','The service is slow to reply.'):tx('Serveur non joint. Vérifiez aussi le portail de votre réseau.','Service unreachable. Check your network sign-in page.'));
+    try{
+      const ready=await caches.match('/__eco_release_ready__');
+      check.cache=ready&&navigator.serviceWorker?.controller?'ready':'unconfirmed';
+      describe.push(check.cache==='ready'?tx('Application hors ligne installée.','Offline app installed.'):tx('Installation hors ligne à confirmer. Gardez la page ouverte au retour du réseau.','Offline installation unconfirmed. Keep the page open when online.'));
+    }catch{describe.push(tx('Vérification du cache indisponible.','Cache status unavailable.'));}
+    try{
+      const size=await navigator.storage.estimate();
+      if(size.quota){check.storage=(size.quota-(size.usage??0))<5*1024*1024?'low':'available';describe.push(check.storage==='low'?tx('Moins de 5 Mo disponibles. Préservez les saisies avant toute intervention.','Less than 5 MB free. Preserve local edits before any action.'):tx('Espace local disponible.','Local space available.'));}
+    }catch{}
+    accessResult.textContent=describe.join(' ');
+    accessReceipt.hidden=false;accessReceipt.onclick=()=>{const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(check,null,2)],{type:'application/json'}));link.href=url;link.download='Eco-diagnostic.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+  }finally{clearTimeout(timeout);accessCheck.disabled=false;}
+};
 let authMode='login';
 const setAuthMode=mode=>{
     authMode=mode==='register'?'register':'login';
@@ -4266,7 +4476,7 @@ document.querySelector('#claimLocalAccountBtn')?.addEventListener('click',()=>vo
     catch(e){fail(e);}
     finally{if(button)button.disabled=false;}
 })());
-$('#logoutBtn').addEventListener('click',async()=>{try{await app.logout();documentsUI.clearForContext();notificationCenterUI.clearForContext(true);ecoCareUI.clearForContext(true);governedGroupUI.clearForContext(true);economicExperimentsUI.clearForContext(true);resourceAssembliesUI.clearForContext(true);financialExplanationsUI.clearForContext(true);productiveCommunityUI.clearForContext(true);safetyReviewUI.clearForContext(true);dataQualityUI.clearForContext(true);launchStudio?.refreshContext(true);identityVerificationUI.clearForContext?.(true);journeyUI.refresh();localAssistantUI.refreshContext();document.body.classList.add('signed-out');$('#authScreen').hidden=false;$('#accountName').textContent='';const claim=document.querySelector('#claimLocalAccountBtn');if(claim)claim.hidden=true;showAuth(tx('Compte fermé sur cet appareil. Vos données locales ne sont pas supprimées.','Account signed out on this device. Your local data was not deleted.'));}catch(e){fail(e);}});
+$('#logoutBtn').addEventListener('click',async()=>{try{await app.logout();microAdsUI.clearForContext?.(true);documentsUI.clearForContext();notificationCenterUI.clearForContext(true);ecoCareUI.clearForContext(true);governedGroupUI.clearForContext(true);economicExperimentsUI.clearForContext(true);resourceAssembliesUI.clearForContext(true);financialExplanationsUI.clearForContext(true);productiveCommunityUI.clearForContext(true);safetyReviewUI.clearForContext(true);dataQualityUI.clearForContext(true);launchStudio?.refreshContext(true);identityVerificationUI.clearForContext?.(true);journeyUI.refresh();localAssistantUI.refreshContext();document.body.classList.add('signed-out');$('#authScreen').hidden=false;$('#accountName').textContent='';const claim=document.querySelector('#claimLocalAccountBtn');if(claim)claim.hidden=true;showAuth(tx('Compte fermé sur cet appareil. Vos données locales ne sont pas supprimées.','Account signed out on this device. Your local data was not deleted.'));}catch(e){fail(e);}});
 // Online recovery is serialized by resumeOnline() above: sync durable outbox first, then restart projections.
 window.addEventListener('offline',()=>{renderConnectivity();const claim=document.querySelector('#claimLocalAccountBtn');if(claim&&!claim.hidden){claim.disabled=true;claim.textContent=tx('Compte local · Internet requis pour finaliser','Local account · Internet needed to finalize');}});
 // Authentication and the first usable workspace take precedence over shell

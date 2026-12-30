@@ -117,7 +117,64 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   pass.type='password';pass.placeholder='Phrase secrète (8 caractères minimum)';pass.autocomplete='new-password';vaultFile.type='file';vaultFile.accept='.ecovault,text/plain';
   const va=el('div',undefined,'actions');va.append(vaultExport,vaultRestore);vault.append(vh,el('p','Le Vault est chiffré et contient les snapshots, le journal local et les clés Relay du groupe. Gardez plusieurs copies A/B/C sur des supports différents.','hint'),pass,va,vaultFile,vaultStatus);
 
+  const paths=el('div',undefined,'eco-relay-paths'),sender=el('button','Envoyer','primary'),recipient=el('button','Recevoir','secondary');
+  const guide=el('p','','hint'),speak=el('button','Écouter le reçu','secondary'),previewBox=el('div',undefined,'item');
+  sender.type=recipient.type=speak.type='button';speak.hidden=previewBox.hidden=true;progress.setAttribute('role','status');
+  paths.append(sender,recipient);receive.append(previewBox,speak);
+  const panel=document.getElementById('ecoRelayPanel'),intro=el('div',undefined,'stack');
+  intro.append(paths,guide);if(panel)panel.insertBefore(intro,document.getElementById('ecoRelayWorkspace'));else relay.before(intro);
+  const legacy=document.getElementById('ecoRelayLegacyWorkspace');
+  if(legacy){const advanced=el('details');advanced.append(el('summary','Transfert entre gestionnaires · options avancées'));legacy.before(advanced);advanced.append(legacy);}
   relay.replaceChildren(status,pairing,broadcast,receive);
+  const who=()=>JSON.stringify([app.currentActor(),app.activeGroup()]);
+  let receipt='',pendingBundle=null,serial=0,reading=false;
+  const cancelIncoming=()=>{serial++;pendingBundle=null;previewBox.hidden=true;previewBox.replaceChildren();reading=false;};
+  const clearSecrets=()=>{lastPair=null;pairQr.replaceChildren();pairInfo.textContent='';};
+  const clearTransfer=()=>{
+    stopStream();stopCamera();cancelIncoming();clearSecrets();targetedReceiver=null;receiver.reset();
+    currentBundle=null;frames=[];frameIndex=0;screen.replaceChildren();progress.textContent='';frameInfo.textContent='';membersInfo.textContent='';
+    start.disabled=pause.disabled=fullscreen.disabled=pack.disabled=true;speak.hidden=true;receipt='';
+  };
+  const selectPath=send=>{
+    sender.setAttribute('aria-pressed',String(send));recipient.setAttribute('aria-pressed',String(!send));
+    guide.textContent=send?'Choisissez la séance. Préparez le code animé ou partagez le fichier Eco Pack avec un appareil déjà associé.':'Scannez le code ou choisissez un fichier Eco Pack. Vérifiez le résumé avant de l’accepter.';
+    if(send){stopCamera();if(!isManager()){guide.textContent='Pour envoyer un relevé, il faut être gestionnaire du groupe.';return;}}
+    else{stopStream();clearSecrets();}
+    const target=send?broadcast:receive;target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+  };
+  sender.onclick=()=>selectPath(true);recipient.onclick=()=>selectPath(false);
+  speak.onclick=()=>{
+    const synth=window.speechSynthesis,lang=document.documentElement.lang==='en'?'en':'fr';
+    const voice=synth?.getVoices().find(v=>v.localService&&v.lang.toLowerCase().startsWith(lang));
+    if(!voice||!receipt){notify('Aucune voix locale adaptée sur cet appareil. Le reçu reste lisible.');return;}
+    const utterance=new SpeechSynthesisUtterance(receipt);utterance.voice=voice;utterance.lang=voice.lang;synth.speak(utterance);
+  };
+  const previewIncoming=async bundle=>{
+    if(reading||pendingBundle){notify('Vérifiez ou annulez le relevé en attente avant d’en recevoir un autre.');return;}
+    const n=++serial,context=who();reading=true;stopCamera();speak.hidden=true;
+    try{
+      const data=await app.previewEcoBroadcast(bundle);
+      if(n!==serial||context!==who())return;
+      const ok=el('button','Accepter le relevé','primary'),cancel=el('button','Annuler','secondary');
+      ok.type=cancel.type='button';pendingBundle=bundle;
+      previewBox.replaceChildren(el('strong','Relevé personnel vérifié'),el('p','Émis le '+relayDate(data.generatedAt)+' · version '+data.version+' · '+data.sections+' sections.'),el('p','Valable jusqu’au '+relayDate(data.expiresAt)),ok,cancel);
+      previewBox.hidden=false;progress.textContent='En attente de votre décision.';ok.focus();
+      cancel.onclick=()=>{cancelIncoming();progress.textContent='Réception annulée. Le relevé local est inchangé.';};
+      ok.onclick=async()=>{
+        if(!pendingBundle||context!==who()||n!==serial)return;
+        ok.disabled=cancel.disabled=true;
+        try{
+          const capsule=await app.receiveEcoBroadcast(pendingBundle);if(context!==who()||n!==serial)return;
+          receipt=document.documentElement.lang==='en'?'Personal statement verified. Version '+String(capsule.projectionVersion??0):'Relevé personnel vérifié. Version '+String(capsule.projectionVersion??0);
+          progress.textContent=receipt+' · '+relayDate(capsule.generatedAt);speak.hidden=!('speechSynthesis' in window);cancelIncoming();notify(receipt);
+        }catch(e){showError(e);ok.disabled=cancel.disabled=false;}
+      };
+    }finally{if(n===serial)reading=false;}
+  };
+  const contextChanged=()=>{clearTransfer();localPeer?.close();localPeer=null;};
+  window.addEventListener('eco:context-changed',contextChanged);
+  pairSelect.addEventListener('change',clearSecrets);
+  meetingSelect.addEventListener('change',()=>{stopStream();screen.replaceChildren();currentBundle=null;frames=[];frameInfo.textContent='';membersInfo.textContent='';start.disabled=pause.disabled=fullscreen.disabled=pack.disabled=true;});
   local.replaceChildren(localRoom,numpad,exercise,vault,el('p','Eco Local Room, Broadcast QR et Eco Pack réutilisent les mêmes capsules et le même journal souverain. Le transport n’est jamais une seconde comptabilité et les conflits financiers entre gestionnaires ne sont jamais fusionnés silencieusement.','truth-notice'));
 
   const refresh=async()=>{
@@ -130,7 +187,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
     const nk=numMeeting.value;numMeeting.replaceChildren(...meetings.filter(m=>m.status!=='cancelled').map(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.title+' · '+String(m.status);return o;}));if(meetings.some(x=>x.id===nk))numMeeting.value=nk;
     numLegend.replaceChildren();try{for(const row of await app.numpadCodes()){const line=el('p',row.code+' = '+row.name,'hint');numLegend.append(line);}}catch{}
 
-    pairBtn.disabled=rotateBtn.disabled=!isManager()||!members.length;prepare.disabled=!isManager()||!members.length;
+    sender.disabled=!isManager();pairing.hidden=broadcast.hidden=!isManager();pairBtn.disabled=rotateBtn.disabled=!isManager()||!members.length;prepare.disabled=!isManager()||!members.length;
     if(!navigator.mediaDevices?.getUserMedia)progress.textContent='Caméra Web indisponible sur ce navigateur · Eco Pack reste disponible.';else if(!('BarcodeDetector' in window))progress.textContent='Décodeur Eco QR embarqué actif · compatible Safari/iOS sans BarcodeDetector.';
     exerciseState.replaceChildren();let exercises=[];try{exercises=await app.exercises();}catch{}
     const active=exercises.find(x=>['PREPARED','OPEN','CLOSING'].includes(String(x.data?.completionState))),latest=exercises.slice().sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
@@ -159,7 +216,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   });
   const wireLocalPeer=peer=>{
     peer.onPacket(async packet=>{try{
-      if(packet.type==='MEMBER_CAPSULE'){const capsule=await app.receiveEcoBroadcast(packet.payload);lrCompare.prepend(el('p','Capsule reçue · membre '+capsule.membershipId,'truth-notice'));notify('Compte personnel mis à jour via Eco Local Room.');}
+      if(packet.type==='MEMBER_CAPSULE'){await previewIncoming(packet.payload);}
       else if(packet.type==='MANAGER_DELTA'){
         if(!isManager())throw Error('FORBIDDEN_SCOPE');
         const comparison=await app.confrontLocalRoomManagerDelta(packet.payload),imported=packet.payload?.protocol==='ECO_MANAGER_DELTA_2'?await app.importLocalRoomManagerDelta(packet.payload):{importedCommands:0,mergedSnapshots:0,conflicts:comparison.potentialFinancialConflicts.length};
@@ -219,12 +276,12 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
       if(!targetedReceiver){const identity=await app.relayReceiverIdentity();if(!identity)throw Error('RELAY_PAIRING_REQUIRED');targetedReceiver=new EcoTargetedBroadcastReceiver(identity.keyId);}
       const state=targetedReceiver.add(raw);if(!state.forThisMember)return;
       progress.textContent=state.received+' / '+state.total+' trames personnelles'+(state.complete?' · complet':'');
-      if(state.complete){const bundle=await targetedReceiver.assemble(),capsule=await app.receiveEcoBroadcast(bundle);progress.textContent='Mise à jour reçue · membre '+capsule.membershipId+' · '+new Date(capsule.generatedAt).toLocaleString();targetedReceiver.reset();stopCamera();notify('Compte personnel Eco mis à jour sans Internet.');}
+      if(state.complete){const bundle=await targetedReceiver.assemble();targetedReceiver.reset();await previewIncoming(bundle);}
       return;
     }
     if(!raw.startsWith('ECOB1:'))return;
     const state=receiver.add(raw);progress.textContent=state.received+' / '+state.total+' trames'+(state.complete?' · complet':'');
-    if(state.complete){const bundle=await receiver.assemble(),capsule=await app.receiveEcoBroadcast(bundle);progress.textContent='Mise à jour reçue · membre '+capsule.membershipId+' · '+new Date(capsule.generatedAt).toLocaleString();receiver.reset();stopCamera();notify('Compte personnel Eco mis à jour sans Internet.');}
+    if(state.complete){const bundle=await receiver.assemble();receiver.reset();await previewIncoming(bundle);}
   };
   cameraBtn.onclick=()=>void(async()=>{try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('CAMERA_WEB_UNAVAILABLE_USE_ECO_PACK');
@@ -233,7 +290,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   }catch(e){stopCamera();progress.textContent='Caméra indisponible. Sur iPhone/iPad, essayez Safari ; Eco Pack reste disponible hors Internet.';showError(e);}})();cameraStop.onclick=()=>stopCamera();
   photoBtn.onclick=()=>photoInput.click();photoInput.onchange=()=>void(async()=>{try{const file=photoInput.files?.[0];if(!file)return;const result=await QrScanner.scanImage(file,{returnDetailedScanResult:true});await acceptRaw(String(result.data??result));}catch(e){showError(e);}finally{photoInput.value='';}})();
 
-  fileInput.onchange=async()=>{try{const file=fileInput.files?.[0];if(!file)return;const bundle=JSON.parse(await file.text());const capsule=await app.receiveEcoBroadcast(bundle);progress.textContent='Eco Pack reçu · compte '+capsule.membershipId+' mis à jour.';notify('Eco Pack importé.');}catch(e){showError(e);}};
+  fileInput.onchange=async()=>{try{const file=fileInput.files?.[0];if(!file)return;const bundle=JSON.parse(await file.text());await previewIncoming(bundle);}catch(e){showError(e);}finally{fileInput.value='';}};
   pairImport.onchange=async()=>{try{const file=pairImport.files?.[0];if(!file)return;await acceptRaw((await file.text()).trim());}catch(e){showError(e);}};
 
   numPreview.onclick=()=>void(async()=>{try{
@@ -272,8 +329,8 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   vaultExport.onclick=async()=>{try{const encoded=await app.exportEcoVault(pass.value);const stamp=new Date().toISOString().replace(/[:.]/g,'-');await shareOrDownload('eco-vault-'+(app.activeGroup?.()??'groupe')+'-'+stamp+'.ecovault',encoded,'text/plain','Eco Vault');vaultStatus.textContent='Vault créé. Copiez-le idéalement sur deux autres supports physiques.';}catch(e){showError(e);}};
   vaultRestore.onclick=async()=>{try{const file=vaultFile.files?.[0];if(!file)throw Error('VAULT_FILE_REQUIRED');const encoded=(await file.text()).trim(),info=await app.inspectEcoVault(pass.value,encoded);vaultStatus.textContent='Vault vérifié : '+info.events+' événements · '+info.snapshots+' snapshots. Restauration…';const done=await app.restoreEcoVault(pass.value,encoded);vaultStatus.textContent='Restauration terminée : '+done.events+' événements · '+done.outbox+' opérations de synchro.';notify('Eco Vault restauré et contrôlé.');await refresh();}catch(e){showError(e);}};
 
-  const suspendOptics=()=>{stopStream();stopLocalSignal();if(qrScanner){stopCamera();progress.textContent='Caméra arrêtée pendant la mise en arrière-plan. Touchez « Ouvrir la caméra » pour reprendre.';}if(localQrScanner){stopLocalCamera();lrStatus.textContent='Caméra Eco Local arrêtée pendant la mise en arrière-plan. Relancez le scan pour reprendre.';}};
+  const suspendOptics=()=>{clearSecrets();stopStream();stopLocalSignal();if(qrScanner){stopCamera();progress.textContent='Caméra arrêtée pendant la mise en arrière-plan. Touchez « Ouvrir la caméra » pour reprendre.';}if(localQrScanner){stopLocalCamera();lrStatus.textContent='Caméra Eco Local arrêtée pendant la mise en arrière-plan. Relancez le scan pour reprendre.';}};
   const onVisibility=()=>{if(document.hidden)suspendOptics();};
   document.addEventListener('visibilitychange',onVisibility);window.addEventListener('pagehide',suspendOptics);window.addEventListener('beforeunload',suspendOptics);
-  void refresh();return{refresh,stop:()=>{document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',suspendOptics);stopStream();stopCamera();stopLocalSignal();stopLocalCamera();localPeer?.close();}};
+  void refresh();return{refresh,stop:()=>{window.removeEventListener('eco:context-changed',contextChanged);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',suspendOptics);stopStream();stopCamera();stopLocalSignal();stopLocalCamera();localPeer?.close();}};
 }

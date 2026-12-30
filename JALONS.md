@@ -1,0 +1,56 @@
+# Livraisons Eco-System — 30 décembre 2026
+
+Branche release/eco-jalons-20261230. Base vérifiée 47daaff4ed89d629a3f760f52c8911479b7a235f, branche applicative fix/1.5.2.10-offline-conflicts-loans-20261003. Le 30 décembre la réponse publique /health concorde avec cette base. main contient d’autres documents. Les pièces commerciales et la table des 255 références V4 et des 36 pages complémentaires sont conservées hors du dépôt public dans le dossier parent. Aucun secret, aucun dossier client. Argent réel désactivé. Aucune acceptation terrain déduite des tests.
+
+## Reprendre après une interruption
+
+Lire la dernière entrée, puis git status -sb, git diff, git diff --cached, git log -8 --oneline. Reprendre le premier contrôle manquant. Les tests sont synthétiques. Node 24, npm ci, npm run build, node --test tests/eco-jalons*.test.mjs. Pour publier, contrôler l’origine et /health de nouveau, npm run ci, qualifications Chromium et WebKit isolées, gouvernance et sauvegarde, livraison par la procédure du dépôt, validation du SHA servi et du cache. Ne pas lancer deux serveurs sur 4173. Relire AGENTS.md et ARCHITECTURE_COMPACTE.md. Ne jamais purger les intentions locales.
+
+## Décisions et lots à vérifier individuellement
+
+1. Séances. État à la clôture et réouverture en lecture, solde antérieur, flux détaillés, écart de comptage, grandeurs réelles distinctes des projets. Les écritures hors séance et les corrections tardives doivent rester identifiables.
+2. Tontine Rotative. Une part reçoit exactement son cumul contractuel, indépendamment du nombre de séances et du nombre de parts. Contrôler aussi l’exécuté par personne et le règlement des arriérés. Frais explicites séparés. Aucun pot approximatif. Règlement propre à chaque groupe, dates et multiples variables.
+3. Coordination. Premier gestionnaire entrant dans une cellule, priorité automatique 20 secondes maximum, expiration anticipée à 12 secondes sans saisie. Pas de prolongation par frappe. Libération à validation. Un brouillon non validé n’est jamais une écriture. Protéger aussi les rejeux et les modifications concurrentes. Cinq gestionnaires peuvent travailler sur cinq rubriques du même membre.
+4. Parcours et présentation. Langage du groupe, termes en toutes lettres, deux feuilles synchronisées, rappels et navigation avec validation, simulation multi-membre et récapitulatif des différences avant choix. Accueil multigroupe privé, soldes, pots, N−1/N/N+1, budgets et aides. Vérifier clavier, mobile et contraste dans les thèmes existants.
+5. Continuité. Instantanés par compte et par groupe, redémarrage sans réseau, file durable, reprise, identité, tests de conflits et inventaire des capacités. Signaler explicitement les opérations qui demandent un tiers connecté.
+6. Commerce exclusivement dans Eco. Le vendeur maintient son net habituel. Sur 10 000 et 20 points de remise, client 8 500, vendeur 8 000, Eco 500. Même principe 15 → 10. Promotions permanentes et datées, boutiques, audiences régionales, stocks et retours. Aucune organisation de foire physique par Eco. Aucun encaissement réel ici.
+7. Administration fondateur. Pilotage distinct des associations, tontines rotatives, comptes, membres, gestionnaires, administrateurs, fondateurs, Eco IA, droits, consentements, SAV et reprise humaine. Marketing, produits, campagnes, partenaires, abonnements, ventes, qualité, facturation et prévisions. Compter seulement ce qui est effectivement observable.
+8. Création rapide et progressive, photo, voix, documents, modèles, validation du mandat, import et rapprochement, vocabulaire, usages et règlement intérieur, révision semestrielle, formations abordables.
+9. Hall temporaire isolé, messagerie, audio, vidéo, pièces, PDF et Word, forum, signalement avec preuves et recours. Aucune sanction collective automatique.
+10. J’ai / Je veux, résultats immédiats avec filtres et alertes réciproques selon l’audience, accompagnement sur accord, bourses de projets et fonds de commerce, achats groupés, communautés et publicité.
+11. Registre V4 complet, innovation et fidélité, intégrations partenaires par finalité, accompagnement, obligations de preuve et suivi du pilote. Ne pas cocher une ligne sans liaison entre son exigence, son code, son essai et son état de livraison. Les hypothèses passées cèdent aux décisions du 30 décembre.
+12. Qualification et livraison. Pour chaque tranche distinguer commit, tests locaux, contrôles distants, déploiement et retour terrain. En cas d’anomalie conserver les traces et corriger par un nouveau commit.
+
+## Journal
+
+Initialisation. Source de production identifiée et dépendances installées. Prochain fichier apps/web/src/sessions-ui.js, utiliser le journal comptable et le rapprochement existants.
+
+J01 — État de caisse branché à la clôture, aux séances et au rapprochement. Deux tests de projection réussis. À qualifier dans le navigateur et dans la chaîne complète. J02 et J03 en attente. Le fondateur valide le principe de priorité de 20 s et retire la répétition du premier paragraphe.
+
+J03 — arbitrage sur le serveur GroupLiveHub et sur les deux feuilles. Tests de concurrence et du cycle à poursuivre. J01 compilé avec les ressources vérifiées, 13 tests de contrôle et révision financière réussis.
+
+J03 — build, dépendances PWA et 12 tests cumulés OK, dont les 2 scénarios du serveur de priorité. Mesures physiques sur plusieurs appareils non réalisées. Suite J02 packages/completion/src/tontine-equity.ts.
+
+J02 — garde financière et calendrier intégrés au gestionnaire, au service Completion et au rejeu. Tests eco-jalons-equity à exécuter. Pour les cycles antérieurs sans montant déclaré, ne pas inventer une valeur. Évaluer la migration de ces cas.
+
+J02 — 15 tests combinés réussis sur les modules compilés dont 1 225 calendriers. J06 — offre numérique, cinq points, prix d’achat et répartition sur livraisons nettes intégrés. Relancer le build entier après l’ajout du module de boutique, manquant pendant la construction précédente. Vérifier notamment les retours sur SQLite.
+
+J07 — dix onglets de pilotage reliés aux agrégats du service fondateur. À tester sur SQLite. J06 — correction du typage des montants sans remise, reconstruire l’ensemble.
+
+J04 et J07 — vocabulaire et pilotage implémentés sur les parcours principaux. J02, J06 et J07 passent leurs tests ciblés. Trois régressions détectées sur 146 tests, corrections en cours de vérification. Maintenir le protocole de présence historique sans stockage et les contrôles comptables en cas de panne Live.
+
+J04 et J05 — navigation de la fiche sous contrôle de la synthèse existante, vérification de onze dossiers locaux et préparation explicite hors ligne, nouvelle présentation du compte et de la navigation. Pas de suppression de file locale. Restent les écrans secondaires et la qualification.
+
+Build et 146 contrôles ciblés après correction terminés. Suite contrôles complets et livraison. Référence de cache eco-system-v15245-jalons-20261230. Pour la reprise voir aussi ../REPRISE-ECO.md.
+
+Point enregistré sur GitHub, branche release/eco-jalons-20261230, f0462d92. 146/146 tests ciblés et gouvernance OK. Premier passage complet 1159/1163. Corrections des traductions, du libellé de pot, du comparatif de collecte, de la reprise d’un lot de cache interrompu. Refaire les contrôles sur le nouveau contenu.
+
+PR 102 • Les 32 essais relancés passent, puis la suite révèle une exigence de parallélisme sur le cache. Rétablissement du lot de six avec traitement individuel des erreurs. Les six essais de reprise et d’atomicité passent conjointement. La validation Chromium sur la feuille et la reprise après F5 était positive. Contrôler la dernière tête avant livraison.
+
+J10 • Extension des micro-annonces. Correspondances et fils classés à la publication, alertes recalculées dans Eco, diffusion au groupe par défaut, à une communauté active ou à tout Eco sur choix explicite. Six essais micro-annonces et communautés réussis. Paiements, accompagnement privé et notifications système externes hors de ce parcours.
+
+J01 et J02 • Le compte rendu de caisse explique la variation de la séance et celle du groupe, avec téléchargement hors connexion. Comparer les appels et leurs reports sur le calendrier du groupe. La sélection remplit le formulaire sans créer de cycle. J04 et J05 • Entrée par rôle, diagnostic, réception Eco Relay avec confirmation et lecture locale sur demande, préparation du compte membre. J09 et J10 • Fil issu des communautés accessibles, Suivis par date, annonces, réponses et brouillons privés. Vérifier le code et les preuves locales dans le dossier de reprise.
+
+J01 / J05 • 1 170 tests réussis après correction, complétés de quatre tests sur les répartitions et les mouvements de prêts. Contrôle de prise en compte des seuls décaissements prouvés et du solde de dette. Une seule ventilation des cinq enveloppes. En cas de divergence avec le journal, rapprocher avant distribution. Les versions 0de0659 et antérieures ne doivent pas être livrées, poursuivre avec la dernière tête de la PR 102.
+
+Publication corrective • Les scénarios de partage par fichier, refus, accord et réception locale passent avec les six tests Chromium. Mise à jour de ws vers 8.23.4 à la suite du contrôle distant. Relire les contrôles sur la nouvelle tête de la PR 102.

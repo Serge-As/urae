@@ -2,7 +2,7 @@ const el=(tag,text,className)=>{const n=document.createElement(tag);if(text!==un
 const severity={CRITICAL:'Critique',HIGH:'Important',WATCH:'À surveiller',INFO:'Information'};
 export function mountFounderAIUI({app,showError=()=>{}}={}){
   const host=document.getElementById('founderControlRoot');if(!host||document.getElementById('founderAICenter'))return{open:()=>{},refresh:async()=>false};
-  const root=el('details',undefined,'panel');root.id='founderAICenter';root.append(el('summary','Founder AI · brief stratégique sourcé'));
+  const root=el('details',undefined,'panel');root.id='founderAICenter';root.append(el('summary','Eco IA · brief stratégique sourcé'));
   root.append(el('p','Réservé à l’équipe fondatrice. Le brief croise Knowledge Bank, catalogue, Control Center et apprentissages collectifs k-anonymisés. Il explique et suggère ; il ne peut ni exécuter une action, ni activer une règle, ni écrire dans le Ledger.','truth-notice'));
   const form=document.createElement('form');form.className='form-grid';const lab=el('label','Question / thème'),q=document.createElement('input');q.placeholder='Ex. Live, offline, régressions, marketplace…';lab.append(q);const b=el('button','Construire le brief','primary');b.type='submit';form.append(lab,b);const metrics=el('div',undefined,'metrics small'),list=el('div',undefined,'stack'),actions=el('div',undefined,'stack');root.append(form,metrics,list,actions);host.insertBefore(root,host.children[3]??null);
   const render=async()=>{

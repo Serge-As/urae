@@ -1,6 +1,6 @@
 // A new cache identity is mandatory, even for a patch-level app release.
-const CACHE = 'eco-system-v15245-seances-inspecteur-20261205';
-const PREVIOUS_CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque-r2';
+const CACHE = 'eco-system-v15245-jalons-20261230';
+const PREVIOUS_CACHE = 'eco-system-v15245-seances-inspecteur-20261205';
 const PRIOR_FISCALIBRE_CACHE = 'eco-system-v15245-fiscalibre-host-20261102';
 const PRIOR_COQUE_PREVIEW_CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque';
 const PRIOR_RUBRIC_PREVIEW_CACHE = 'eco-system-v15245-canopee-rubriques-20261124';
@@ -58,7 +58,7 @@ const ESSENTIAL_SHELL = [
   '/', '/index.html', '/styles.css?v=15245', '/canopee.css?v=15245', '/manifest.webmanifest',
   '/src/startup-guard.js?v=15245', '/src/nomodule-fallback.js?v=15245',
   '/src/ui-modes.js?v=15245', '/src/field-hardening.js?v=15245', '/src/main.js?v=15245', '/src/i18n.js', '/src/runtime-i18n.js',
-  '/src/resilience-ui.js', '/src/accessible-confirm.js', '/src/cell-inspector-ui.js', '/src/mobile-keyboard-dock.js', '/src/group-home-ui.js', '/src/sessions-ui.js',
+  '/src/resilience-ui.js', '/src/accessible-confirm.js', '/src/cell-inspector-ui.js', '/src/mobile-keyboard-dock.js', '/src/group-home-ui.js', '/src/sessions-ui.js', '/src/meeting-cash.js', '/src/cell-priority.js',
   '/src/detail-ui.js', '/src/member-control-ui.js', '/src/loan-simulation-ui.js', '/src/business-studio-ui.js', '/src/core-economic-learning-ui.js',
   '/packages/application/src/index.js', '/packages/contracts/src/index.js',
   '/packages/domain/src/index.js', '/packages/offline/src/index.js',
@@ -76,7 +76,7 @@ const OPTIONAL_SHELL = [
   '/src/voice-entry-bootstrap.js?v=15245', '/src/voice-entry-ui.js', '/src/expense-recap-ui.js',
   '/src/member-dossier-ui.js', '/src/documents-ui.js', '/src/contextual-group-ui.js',
   '/src/blueprint-executable-ui.js', '/src/community-blueprint-presets.js',
-  '/src/financial-lab-ui.js', '/src/completion-ui.js', '/src/advanced-ui.js',
+  '/src/financial-lab-ui.js', '/src/completion-ui.js', '/src/advanced-ui.js', '/src/eco-offer-ui.js', '/packages/market/src/eco-offer.js',
   '/src/offline-snapshot.js', '/src/launch-rubrics.js', '/src/launch-studio.js',
   '/src/identity-live-ui.js', '/src/community-shop-ui.js', '/src/misc-rubrics-ui.js',
   '/src/pairing-ui.js', '/src/personal-cockpit-ui.js', '/src/recap-ui.js',
@@ -90,7 +90,7 @@ const OPTIONAL_SHELL = [
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-512-maskable.png', '/icons/apple-touch-icon.png',
   '/packages/rubrics/src/launch-config.js', '/packages/rubrics/src/index.js',
   '/packages/imports/src/index.js', '/packages/voice-commands/src/index.js',
-  '/packages/completion/src/index.js', '/packages/module-registry/src/index.js',
+  '/packages/completion/src/index.js', '/packages/completion/src/tontine-equity.js', '/packages/module-registry/src/index.js',
   '/packages/module-registry/src/service-capabilities.js'
 ];
 // scripts/pwa-shell-closure.mjs fills this build-time list with all direct and
@@ -214,10 +214,18 @@ self.addEventListener('install', event => {
     for (let offset=0; offset<APP_SHELL.length; offset+=6) {
       const batch = APP_SHELL.slice(offset, offset + 6);
       const fetched=await Promise.all(batch.map(async path=>{
-        if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return null;
-        return [path, await fetchReleaseAsset(path)];
+        try {
+          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return {status:'cached'};
+          return {status:'fulfilled',value:[path, await fetchReleaseAsset(path)]};
+        } catch(reason) {
+          return {status:'rejected',reason};
+        }
       }));
-      const toStore = fetched.filter(Boolean);
+      // Keep successful peers from a partially interrupted batch, never mix corrupt assets.
+      const failures=fetched.filter(x=>x.status==='rejected');
+      const fatal=failures.find(x=>/^RELEASE_ASSET_(?:INTEGRITY|MIME|REDIRECT|MISSING):/.test(String(x.reason?.message??x.reason)));
+      if(fatal)throw fatal.reason;
+      const toStore=fetched.filter(x=>x.status==='fulfilled'&&x.value).map(x=>x.value);
       if (toStore.length) {
         await Promise.all(toStore.map(([path, downloaded]) => safeCachePut(cache, path, downloaded.response)));
         for (const [path, downloaded] of toStore) {
@@ -228,6 +236,7 @@ self.addEventListener('install', event => {
           headers:{'content-type':'application/json; charset=utf-8'}
         }));
       }
+      if(failures.length)throw failures[0].reason;
     }
     // Written strictly last: activation is forbidden for a partial shell.
     try {

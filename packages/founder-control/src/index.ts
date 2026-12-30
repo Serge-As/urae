@@ -1,3 +1,4 @@
+import {hasManagerRole,normalizeRoleCode} from '../../contracts/src/index.js';
 import type {D1DatabaseLike} from '../../repositories/src/index.js';
 
 export type CapabilityHealth='UNKNOWN'|'PASS'|'DEGRADED'|'FAIL';
@@ -69,6 +70,51 @@ export class FounderControlStore{
     const data=JSON.parse(String(row.data_json??'{}')) as Record<string,unknown>; data.transitionNote=transitionNote; data.transitionedAt=now();if(proof)data.resolutionEvidenceRef=proof;
     const stamp=now(); await this.db.prepare("UPDATE founder_control_items SET status=?,data_json=?,updated_at=? WHERE id=?").bind(nextStatus,JSON.stringify(data),stamp,id).run();
     return{id:String(row.id),type:String(row.item_type) as 'CONTENT'|'INCIDENT',key:String(row.item_key),title:String(row.title),status:nextStatus,priority:validPriority(String(row.priority)),data,createdAt:String(row.created_at),updatedAt:stamp};
+  }
+
+  async operations(){
+    // Aggregates only. No actor ids, private messages, individual balances or account rows leave this method.
+    const many=async(sql:string)=> (await this.db.prepare(sql).all<Row>()).results;
+    const one=async(sql:string)=> (await this.db.prepare(sql).first<Row>())??{};
+    const [groups,roles,accounts,commercial,service]=await Promise.all([
+      many(`SELECT json_extract(data_json,'$.kind') AS kind, json_extract(data_json,'$.status') AS state,
+        COUNT(*) AS total, SUM(CASE WHEN datetime(json_extract(data_json,'$.createdAt')) >= datetime('now','-30 days') THEN 1 ELSE 0 END) AS recent
+        FROM platform_records WHERE record_type='group' GROUP BY kind,state`),
+      many(`SELECT json_extract(data_json,'$.status') AS state, json_extract(data_json,'$.roles') AS roles,COUNT(*) AS total
+        FROM platform_records WHERE record_type='membership' GROUP BY state,roles`),
+      one(`SELECT COUNT(*) AS registered,
+        COUNT(CASE WHEN datetime(created_at)>=datetime('now','-30 days') THEN 1 END) AS recent,
+        COUNT(CASE WHEN datetime(created_at)>=datetime('now','-60 days') AND datetime(created_at)<datetime('now','-30 days') THEN 1 END) AS prior,
+        (SELECT COUNT(DISTINCT account_id) FROM auth_sessions WHERE last_seen>=unixepoch()-86400) AS seen,
+        (SELECT COUNT(*) FROM platform_control_owners) AS owners,
+        (SELECT COUNT(DISTINCT assignee_id) FROM platform_records WHERE record_type='membership' AND json_extract(data_json,'$.status')='active') AS linked
+        FROM auth_accounts`),
+      one(`WITH market AS (
+        SELECT json_extract(data_json,'$.data') AS d,json_extract(data_json,'$.status') AS state
+        FROM platform_records WHERE record_type='workspace_record' AND json_extract(data_json,'$.moduleId')='MARKETPLACE.CORE'
+      ) SELECT
+        COUNT(CASE WHEN json_extract(d,'$.marketKind')='STOCK_ITEM' AND json_extract(d,'$.ecoFee')>0 AND json_extract(d,'$.published')=1 AND state='ACTIVE' THEN 1 END) AS offers,
+        COUNT(CASE WHEN json_extract(d,'$.marketKind')='MARKET_ORDER' AND json_extract(d,'$.ecoFee')>0 THEN 1 END) AS orders,
+        COALESCE(SUM(CASE WHEN json_extract(d,'$.marketKind')='MARKET_ORDER' AND COALESCE(json_extract(d,'$.disputed'),0)=0 THEN json_extract(d,'$.ecoDue') END),0) AS earned,
+        COALESCE(SUM(CASE WHEN json_extract(d,'$.marketKind')='MARKET_ORDER' AND json_extract(d,'$.disputed')=1 THEN json_extract(d,'$.ecoDue') END),0) AS disputed
+        FROM market`),
+      one(`SELECT COUNT(*) AS total,
+        COUNT(CASE WHEN json_extract(data_json,'$.status') IN ('CLOSED','RESOLVED') THEN 1 END) AS resolved,
+        COUNT(CASE WHEN COALESCE(json_extract(data_json,'$.status'),'OPEN') NOT IN ('CLOSED','RESOLVED') AND datetime(json_extract(data_json,'$.openedAt'))<datetime('now','-24 hours') THEN 1 END) AS delayed
+        FROM platform_records WHERE record_type='case'`)
+    ]);
+    const memberships={active:0,inactive:0,managers:0,administrators:0,founders:0};
+    for(const row of roles){
+      const n=Number(row.total);
+      if(row.state!=='active'){memberships.inactive+=n;continue;}
+      memberships.active+=n;
+      const list=JSON.parse(String(row.roles??'[]'));
+      if(!Array.isArray(list))continue;
+      if(hasManagerRole(list))memberships.managers+=n;
+      if(list.includes('admin'))memberships.administrators+=n;
+      if(list.some(r=>['founder','fondateur','fondatrice'].includes(normalizeRoleCode(r))))memberships.founders+=n;
+    }
+    return {generatedAt:now(),groups,memberships,accounts,commercial,service};
   }
 
   async snapshot(capabilities:Array<{id:string;labelFr:string;labelEn:string;status:string;lot:string;workspace:string}>):Promise<FounderControlSnapshot>{

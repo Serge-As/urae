@@ -1,0 +1,16 @@
+# Impact des améliorations de séance et du pilotage
+
+Le journal Ledger reste seul maître des montants. Les séances consomment ses lignes CASH et les rapprochements existants, sans ajouter une surface de saisie. Les cycles et les remises de pots relèvent de Completion, les corrections restent absolues. Les deux feuilles gardent leur contrôleur partagé. GroupLiveHub coordonne l’accès au sein d’un groupe, la file locale conserve les intentions. Les préférences de groupe ne changent aucun identifiant métier. Le contrôle fondateur reste soumis aux autorisations du service. Approche additive, sans migration destructive ni argent réel. Vérifier portée tenant et groupe, corrections tardives, arithmétique entière, concurrence, rejeu, absence de réseau, PWA, Chromium et WebKit. Voir JALONS.md pour le périmètre effectivement vérifié.
+Le kit hors connexion réutilise les copies déjà isolées par acteur et groupe. Le prix de référence reste figé sur la commande. Les métriques de livraison excluent les retours. Livrer la version corrective avec la nouvelle identité du cache et la précédente en repli.
+
+PWA • un échec transitoire conserve les réponses vérifiées des autres ressources du lot. Un contenu invalide interrompt l’installation avant tout marqueur de disponibilité. Les six contrôles de reprise et d’atomicité ont été exécutés ensemble.
+
+J10 • Ajout des annonces à audience explicite et des réactions. Les seules fiches intergroupes sont les annonces publiées pour tout Eco et celles d’une communauté vérifiée. Pas d’export des contacts non consentis, identifiants du groupe ou de l’auteur. Test de fermeture, exclusion, expiration, dédoublonnage et alertes sur mémoire et SQLite.
+
+J02 • Même calendrier sur la route dédiée et les enregistrements Completion. Refus des tours insuffisamment financés dès la programmation, contrôle répété avant paiement hors ligne et au serveur.
+
+Préparation des copies personnelles, fiche d’entrée par usage, aperçu avant écriture Relay, confirmation, reçu local, fil autorisé et tri suivi. Les procédures de caisse et les montants restent sous le contrôle des registres existants. Les scénarios du calendrier ne créent aucune opération.
+
+J01 • Partage unique des intérêts au franc, contrôles des annulations et des prêts adossés au journal. Les anciens totaux séparés du journal sont signalés. Reprise après changement de groupe et confirmation des réceptions Eco Relay sur chaque transport.
+
+Dépendance de test ws mise à jour de 8.23.1 à 8.23.4 avec son verrou npm. Aucun changement de données, de contrat métier ni de seuil d’audit.

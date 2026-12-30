@@ -33,6 +33,32 @@ const toContent=(r:Record<string,unknown>):InterestCommunityContent=>({
   moderationState:String(r.moderation_state) as 'PUBLISHED'|'HIDDEN',createdAt:String(r.created_at),updatedAt:String(r.updated_at)
 });
 
+export type ForumSource=InterestCommunityContent&{communityName:string;communityTags:string[]};
+export function forumWindow(source:ForumSource[],mine:InterestCommunity[],followedOnly=false,offset=0){
+  const followed=new Set(mine.map(c=>c.id)),tags=new Set(mine.flatMap(c=>c.tags.map(t=>t.trim().toLowerCase()))),places=new Set(mine.map(c=>c.locality?.toLowerCase()).filter(Boolean));
+  const seen=new Set<string>();
+  const ordered=source.filter(x=>x.moderationState==='PUBLISHED'&&(!followedOnly||followed.has(x.communityId)))
+    .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)).filter(x=>!seen.has(x.id)&&seen.add(x.id));
+  const cards=ordered.map(item=>{
+    const subscribed=followed.has(item.communityId),common=item.communityTags.some(t=>tags.has(t.trim().toLowerCase())),local=!!item.locality&&places.has(item.locality.toLowerCase());
+    const reason=subscribed?'SUBSCRIBED':common?'INTEREST':local?'LOCAL':'DISCOVERY';
+    return {id:item.id,communityId:item.communityId,communityName:item.communityName,subscribed,reason,kind:item.kind,
+      title:item.title,body:item.body,locality:item.locality,createdAt:item.createdAt};
+  });
+  if(followedOnly)return {items:cards.slice(offset,offset+20),more:cards.length>offset+20};
+  const relevant=cards.filter(x=>x.reason!=='DISCOVERY'),other=cards.filter(x=>x.reason==='DISCOVERY');
+  const pages:typeof cards[]=[];
+  while(relevant.length||other.length){
+    const a=relevant.splice(0,14),b=other.splice(0,4);
+    const page=[...a.slice(0,4),...b.slice(0,1),...a.slice(4,8),...b.slice(1,2),...a.slice(8,11),...b.slice(2,3),...a.slice(11),...b.slice(3)];
+    const spare=18-page.length;
+    page.push(...(relevant.length?relevant:other).splice(0,spare));
+    pages.push(page);
+  }
+  const index=Math.floor(offset/18);
+  return {items:pages[index]??[],more:pages.length>index+1};
+}
+
 export class InterestCommunityService{
   constructor(public db:D1DatabaseLike){}
 
@@ -138,14 +164,21 @@ export class InterestCommunityService{
     return{id:contentId,communityId:id,authorAccountId:actorId,kind,title:clean(input.title,180)||undefined,body,category:clean(input.category,80)||undefined,locality:clean(input.locality,160)||undefined,startsAt:input.startsAt?new Date(input.startsAt).toISOString():undefined,endsAt:input.endsAt?new Date(input.endsAt).toISOString():undefined,metadata,moderationState:'PUBLISHED',createdAt:stamp,updatedAt:stamp};
   }
 
-  async discoverContent(actorId:string,limit=100):Promise<Array<InterestCommunityContent&{communityName:string;communityTags:string[]}>>{
+  async forum(actorId:string,followedOnly=false,page=0){
+    if(!Number.isSafeInteger(page)||page<0||page>10000)throw Error('INVALID_FORUM_PAGE');
+    const [mine,source]=await Promise.all([this.mine(actorId),this.discoverContent(actorId,250,followedOnly?'FOLLOWED':'FORUM')]);
+    return forumWindow(source,mine,followedOnly,page*(followedOnly?20:18));
+  }
+
+  async discoverContent(actorId:string,limit=100,order:'DISCOVERY'|'FORUM'|'FOLLOWED'='DISCOVERY'):Promise<Array<InterestCommunityContent&{communityName:string;communityTags:string[]}>>{
     const rows=await this.db.prepare(`SELECT p.*,c.name AS community_name,c.tags_json AS community_tags_json,c.visibility,
       vm.status AS viewer_status
       FROM interest_community_content p
       JOIN interest_communities c ON c.community_id=p.community_id
       LEFT JOIN interest_community_members vm ON vm.community_id=c.community_id AND vm.account_id=?
       WHERE c.status='ACTIVE' AND p.moderation_state='PUBLISHED' AND (c.visibility='PUBLIC' OR vm.status='ACTIVE')
-      ORDER BY COALESCE(p.starts_at,p.created_at) DESC LIMIT ?`)
+      ${order==='FOLLOWED'?"AND vm.status='ACTIVE'":''}
+      ORDER BY ${order==='DISCOVERY'?'COALESCE(p.starts_at,p.created_at)':'p.created_at'} DESC,p.content_id LIMIT ?`)
       .bind(actorId,Math.min(Math.max(Math.trunc(limit),1),250)).all<Record<string,unknown>>();
     return rows.results.map(r=>({...toContent(r),communityName:String(r.community_name),communityTags:parseJson<string[]>(r.community_tags_json,[])}));
   }

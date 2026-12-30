@@ -56,8 +56,11 @@ export function splitInterestPool(total:number,shares:PoolShare[]):PoolSplit[]{
   if(!shares.length)throw new Error('POOL_SHARES_REQUIRED');
   const sum=shares.reduce((n,x)=>n+integer('basis_points',x.basisPoints),0);
   if(sum!==10000)throw new Error('POOL_SHARES_MUST_TOTAL_10000_BPS');
-  const raw=shares.map((x,index)=>({index,key:x.key,basisPoints:x.basisPoints,exact:total*x.basisPoints/10000}));
-  const out=raw.map(x=>({...x,amount:Math.floor(x.exact),remainder:x.exact-Math.floor(x.exact)}));
+  if(shares.some(s=>!s.key.trim())||new Set(shares.map(s=>s.key)).size!==shares.length)throw Error('INVALID_POOL_SHARE_KEY');
+  const out=shares.map((x,index)=>{
+    const numerator=BigInt(total)*BigInt(x.basisPoints);
+    return {index,key:x.key,basisPoints:x.basisPoints,amount:Number(numerator/10000n),remainder:Number(numerator%10000n)};
+  });
   let left=total-out.reduce((n,x)=>n+x.amount,0);
   out.sort((a,b)=>b.remainder-a.remainder||a.key.localeCompare(b.key)||a.index-b.index);
   for(let i=0;i<left;i++)out[i%out.length]!.amount++;
@@ -66,6 +69,7 @@ export function splitInterestPool(total:number,shares:PoolShare[]):PoolSplit[]{
 
 const exactAllocate=(pool:number,rows:Array<{memberId:string;principal:number;score:number;depositCount:number}>):SavingsMemberAllocation[]=>{
   const totalScore=rows.reduce((n,x)=>n+x.score,0);
+  if(!Number.isFinite(totalScore))throw Error('INVALID_TOTAL_WEIGHT');
   if(pool>0&&totalScore<=0)throw new Error('ZERO_WEIGHT_CANNOT_DISTRIBUTE_INTEREST');
   const raw=rows.map((row,index)=>{
     const exactInterest=totalScore>0?pool*row.score/totalScore:0;
@@ -99,12 +103,12 @@ export function allocateSavingsYield(input:SavingsYieldInput):SavingsYieldResult
   const grouped=new Map<string,{principal:number;score:number;count:number}>();
   for(const d of deposits){
     const row=grouped.get(d.memberId)??{principal:0,score:0,count:0};
-    row.principal+=d.amount;row.score+=d.score;row.count++;grouped.set(d.memberId,row);
+    row.principal=integer('member_principal',row.principal+d.amount);row.score+=d.score;row.count++;grouped.set(d.memberId,row);
   }
   const members=exactAllocate(pool,[...grouped.entries()].map(([memberId,row])=>({memberId,principal:row.principal,score:row.score,depositCount:row.count})));
   const totalWeightedScore=deposits.reduce((n,d)=>n+d.score,0),distributedInterest=members.reduce((n,m)=>n+m.interest,0);
   return{
-    mode,interestPool:pool,totalPrincipal:deposits.reduce((n,d)=>n+d.amount,0),totalWeightedScore,
+    mode,interestPool:pool,totalPrincipal:integer('total_principal',deposits.reduce((n,d)=>n+d.amount,0)),totalWeightedScore,
     distributedInterest,undistributedInterest:pool-distributedInterest,deposits,members,
     explanation:[
       'Chaque dépôt reçoit séparément le coefficient de sa période.',
@@ -115,6 +119,39 @@ export function allocateSavingsYield(input:SavingsYieldInput):SavingsYieldResult
   };
 }
 
+
+type LoanEntry={id:string;currency:string;groupId:string;tenantId:string;createdAt:string;meetingId?:string;sourceType?:string;sourceId?:string;descriptionCode:string;reversalOfEntryId?:string;lines:{debit:number;credit:number;memoCode?:string}[]};
+type EvidenceRow={id:string;data:Record<string,unknown>};
+export function savingsLoanProof(tenantId:string,groupId:string,meetings:{id:string;status?:string}[],entries:LoanEntry[],loans:EvidenceRow[],sheets:EvidenceRow[]){
+  const positions=new Map(meetings.map((m,i)=>[m.id,m.status==='cancelled'?0:i+1]));
+  const valid=entries.filter(x=>x.tenantId===tenantId&&x.groupId===groupId&&x.currency==='XAF');
+  const reversed=new Set(valid.flatMap(e=>e.reversalOfEntryId?[e.reversalOfEntryId]:[]));
+  const seen=new Set<string>(),byLoan=new Map(loans.map(r=>[r.id,r.data])),byEntry=new Map(sheets.map(r=>[String(r.data.ledgerEntryId??''),r.data]));
+  const disbursements=[] as {loanId:string;memberId:string;meetingId:string;session:number;amount:number;rubricId:string;createdAt:string;ledgerEntryId:string}[];
+  const payments=[] as {loanId:string;memberId:string;meetingId:string;interestPaid:number;principalPaid:number;ledgerEntryId:string}[];
+  let hasPrincipal=false,hasInterest=false,hasMovement=false;
+  for(const e of valid){
+    if(!e.sourceId||e.reversalOfEntryId||seen.has(e.id))continue;
+    seen.add(e.id);
+    const loan=byLoan.get(e.sourceId),projection=byEntry.get(e.id);
+    const row=projection?.loanId===e.sourceId?projection:undefined;
+    const memberId=String(loan?.borrowerMembershipId??row?.membershipId??''),meetingId=String(e.meetingId??row?.meetingId??''),session=positions.get(meetingId);
+    const debit=e.lines.reduce((n,l)=>n+l.debit,0),credit=e.lines.reduce((n,l)=>n+l.credit,0);
+    if(!Number.isSafeInteger(debit)||debit<=0||debit!==credit)continue;
+    if(e.descriptionCode==='LEDGER_LOAN_DISBURSEMENT'&&e.sourceType==='loan'){
+      hasMovement=true;
+      if(!session||reversed.has(e.id))continue;
+      disbursements.push({loanId:e.sourceId,memberId,meetingId,session,amount:debit,rubricId:String(loan?.rubricId??row?.rubricId??''),createdAt:e.createdAt,ledgerEntryId:e.id});
+    }
+    if(e.descriptionCode!=='LEDGER_LOAN_REPAYMENT'||e.sourceType!=='loan_repayment')continue;
+    const paid=(key:string)=>e.lines.filter(l=>l.memoCode===key).reduce((n,l)=>n+l.credit,0);
+    const principalPaid=paid('LEDGER_LOAN_REPAYMENT_PRINCIPAL'),interestPaid=paid('LEDGER_LOAN_REPAYMENT_INTEREST');
+    if(principalPaid+interestPaid!==credit)continue;
+    hasPrincipal||=principalPaid>0;hasInterest||=interestPaid>0;
+    if(!reversed.has(e.id))payments.push({loanId:e.sourceId,memberId,meetingId,principalPaid,interestPaid,ledgerEntryId:e.id});
+  }
+  return {disbursements,payments,hasPrincipal,hasInterest,hasMovement,reversed};
+}
 
 export type SavingsEligibilityPolicy='ALL_DEPOSITS'|'LOAN_SESSION_GATE';
 export function eligibleSavingsDeposits<T extends {session:number}>(deposits:T[],policy:SavingsEligibilityPolicy,loanDisbursementSessions:number[],eligibleThroughSession:number):T[]{

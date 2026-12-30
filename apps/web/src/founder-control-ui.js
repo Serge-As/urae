@@ -69,12 +69,62 @@ export function mountFounderControlUI({app,notify=()=>{},showError=console.error
   const metric=(n,label)=>{const d=el('div',undefined,'metric');d.append(el('strong',String(n)),el('span',label));return d;};
   const button=(label,fn,cls='secondary')=>{const b=el('button',label,cls);b.type='button';b.onclick=()=>void fn();return b;};
 
+  const desk=el('section',undefined,'panel eco-operations'),bar=el('div',undefined,'eco-tab-row'),body=el('div');
+  let renderId=0;
+  const top=el('div',undefined,'panel-head'),reload=button('Actualiser les données',async()=>{await loadOps();});
+  top.append(el('h2','Pilotage de la plateforme'),reload);
+  desk.append(top,bar,body);metrics.after(desk);
+  let currentTab='Associations';
+  const loadOps=async()=>{
+    const token=++renderId,actor=app.currentActor?.();reload.disabled=true;
+    const valid=()=>authorized&&token===renderId&&actor===app.currentActor?.();
+    try{
+      const d=await app.founderOperations();if(!valid())return;
+      const {accounts:a,groups,memberships:m,commercial:c,service:s}=d;
+      const f=n=>Number(n).toLocaleString('fr-FR');
+      const group=(kinds,field='total',status)=>groups.filter(g=>kinds.includes(g.kind)&&(!status||g.state===status)).reduce((n,g)=>n+Number(g[field]),0);
+      const family=k=>[['Groupes',group(k)],['Actifs',group(k,'total','active')],['En pause',group(k,'total','paused')],['Créés sur 30 jours',group(k,'recent')]];
+      const open=last.incidents.filter(r=>!['RESOLVED','CLOSED'].includes(r.status));
+      const panes=[
+        ['Associations',family(['association']),'Les groupes hybrides restent séparés pour éviter les doubles comptes.'],
+        ['Tontines Rotatives',family(['rotating_tontine','in_kind_tontine']),'Inclut les tontines en nature. Groupes hybrides distincts · '+f(group(['hybrid']))],
+        ['Utilisateurs',[['Comptes',a.registered],['Sessions distinctes par compte sur 24 h',a.seen],['Inscriptions sur 30 jours',a.recent],['30 jours précédents',a.prior]],'Évolution des inscriptions sur deux périodes de 30 jours · '+(a.prior?Math.round((a.recent-a.prior)*100/a.prior)+' %':'base antérieure insuffisante')+'. Activité estimée à partir des sessions conservées.'],
+        ['Membres',[['Adhésions actives',m.active],['Autres adhésions',m.inactive],['Comptes liés actifs',a.linked]],'Une personne peut avoir plusieurs adhésions. Les membres sans compte ne sont pas des utilisateurs connectés.'],
+        ['Gestionnaires',[['Mandats actifs du bureau',m.managers],['Administrateurs de groupes',m.administrators]],'Un mandat peut cumuler plusieurs rôles. La présence d’un mandat ne prouve pas la tenue d’une séance.'],
+        ['Administrateurs et fondateurs',[['Mandats de fondateur',m.founders],['Propriétaires de la plateforme',a.owners]],'Les responsabilités de groupe restent distinctes des habilitations à la plateforme.'],
+        ['Eco IA',[['Services à vérifier',last.capabilities.filter(x=>x.health==='UNKNOWN').length],['Incidents non résolus',open.length]],'Ouvrez la synthèse pour examiner les priorités et leurs justificatifs. Aucune modification automatique des comptes.','founderAICenter','Ouvrir la synthèse'],
+        ['Service après-vente',[['Dossiers reçus',s.total],['Encore ouverts',s.total-s.resolved],['Ouverts depuis plus de 24 h',s.delayed],['Résolus ou clos',s.resolved]],'Traitez d’abord les dossiers anciens. Le détail ci-dessous affiche les cas récents accessibles.','controlComplaints','Voir les dossiers'],
+        ['Revenus des boutiques',[['Articles promotionnels publiés',c.offers],['Commandes liées',c.orders],['Part Eco hors litiges',f(c.earned)+' F'],['Part en litige',f(c.disputed)+' F']],'Sur les quantités livrées après retours. Les parts calculées restent à rapprocher des factures et des encaissements.'],
+        ['Exploitation',[['Incidents ouverts',open.length],['Critiques',open.filter(x=>x.priority==='CRITICAL').length],['Services en panne',last.capabilities.filter(x=>x.health==='FAIL').length]],'Les contrôles sans mesure restent à vérifier.','controlServices','Examiner les services']
+      ];
+      const select=p=>{
+        if(!valid())return;
+        currentTab=p[0];body.replaceChildren();
+        for(const tab of bar.children)tab.setAttribute('aria-pressed',String(tab.textContent===currentTab));
+        const summaries=el('div',undefined,'eco-cash-metrics');
+        for(const [title,n] of p[1]){const slot=el('div');slot.append(el('span',title),el('strong',typeof n==='number'?f(n):n));summaries.append(slot);}
+        body.append(summaries,el('p',p[2],'hint'),el('small','Calcul du '+new Date(d.generatedAt).toLocaleString('fr-CM')));
+        const actions=el('div',undefined,'actions');
+        if(p[3])actions.append(button(p[4],async()=>{const target=document.getElementById(p[3]);if(target?.tagName==='DETAILS')target.open=true;target?.scrollIntoView({block:'start'});}));
+        actions.append(button('Préparer un suivi',async()=>{
+          const title=document.getElementById('controlIncidentTitle');
+          if(title){if(!title.value)title.value='Suivi · '+p[0];title.focus();title.scrollIntoView({block:'center'});}
+        }));
+        body.append(actions);
+      };
+      bar.replaceChildren();for(const p of panes)bar.append(button(p[0],async()=>select(p)));
+      select(panes.find(p=>p[0]===currentTab)||panes[0]);
+    }catch{if(valid()){bar.replaceChildren();body.replaceChildren(el('p','Statistiques indisponibles. Réessayez lorsque la connexion est stable.'));}}
+    finally{if(token===renderId)reload.disabled=false;}
+  };
+
   const render=async()=>{
+    renderId++;bar.replaceChildren();body.replaceChildren();
     let snap;
     try{snap=await app.founderControl();authorized=true;nav.hidden=false;root.hidden=false;}
     catch(e){authorized=false;nav.hidden=true;root.hidden=true;return false;}
-    last=snap;await displayBrand();metrics.replaceChildren();services.replaceChildren();complaints.replaceChildren();incidents.replaceChildren();content.replaceChildren();
-    metrics.append(metric(snap.platform.groups,'Groupes'),metric(snap.platform.memberships,'Adhésions'),metric(snap.platform.openComplaints,'Plaintes ouvertes'),metric(snap.capabilities.length,'Capacités supervisées'),metric(snap.incidents.filter(x=>!['RESOLVED','CLOSED'].includes(x.status)).length,'Incidents ouverts'),metric(snap.content.filter(x=>!['PUBLISHED','DONE','ARCHIVED'].includes(x.status)).length,'Contenus à traiter'));
+    last=snap;void loadOps();await displayBrand();metrics.replaceChildren();services.replaceChildren();complaints.replaceChildren();incidents.replaceChildren();content.replaceChildren();
+    metrics.append(metric(snap.platform.groups,'Groupes'),metric(snap.platform.memberships,'Adhésions'),metric(snap.platform.openComplaints,'Plaintes ouvertes récentes'),metric(snap.capabilities.length,'Capacités supervisées'),metric(snap.incidents.filter(x=>!['RESOLVED','CLOSED'].includes(x.status)).length,'Incidents ouverts'),metric(snap.content.filter(x=>!['PUBLISHED','DONE','ARCHIVED'].includes(x.status)).length,'Contenus à traiter'));
     meta.textContent='Supervision automatique : '+snap.supervisionRule+' · actualisé '+new Date(snap.generatedAt).toLocaleString('fr-FR');
 
     const order={FAIL:0,DEGRADED:1,UNKNOWN:2,PASS:3};

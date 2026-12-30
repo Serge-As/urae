@@ -74,6 +74,51 @@ export function mountInterestCommunityUI({app,notify=()=>{},showError=console.er
   }catch(err){showError(err);}})();});
   document.getElementById('closeInterestCommunityBtn')?.addEventListener('click',()=>{activeId='';workspace.hidden=true;});
 
+  const hub=el('details',undefined,'panel');hub.id='ecoGlobalForum';
+  const top=el('summary','Forum global'),bar=el('div',undefined,'actions'),list=el('div',undefined,'stack'),note=el('p','','hint');
+  const action=(title,fn)=>{const btn=el('button',title,'secondary');btn.type='button';btn.onclick=()=>void fn();return btn;};
+  let order='discovery',page=0,generation=0;
+  const choose=next=>{order=next;page=0;void loadForum();};
+  const discover=action('Découverte',()=>choose('discovery')),following=action('Suivis · ordre chronologique',()=>choose('followed'));
+  const previous=action('Page précédente',()=>{if(page>0){page--;void loadForum();}}),next=action('Page suivante',()=>{page++;void loadForum();});
+  const foot=el('div',undefined,'actions');foot.append(previous,next);
+  bar.append(discover,following,action('Actualiser',()=>loadForum()));
+  hub.append(top,bar,note,list,foot);document.getElementById('interestCommunityPanel')?.before(hub);
+  const loadForum=async()=>{
+    const current=++generation,actor=app.currentActor(),group=app.activeGroup(),isFollowed=order==='followed';
+    const valid=()=>current===generation&&actor===app.currentActor()&&group===app.activeGroup();
+    previous.disabled=next.disabled=true;list.replaceChildren();
+    discover.setAttribute('aria-pressed',String(!isFollowed));following.setAttribute('aria-pressed',String(isFollowed));
+    note.textContent='Chargement…';
+    try{
+      const data=await app.forumDiscovery(order,page);if(!valid())return;
+      const cards=data.items??[];
+      note.textContent=(navigator.onLine?'':'Copie hors ligne · ')+(isFollowed?'Vos communautés, du plus récent au plus ancien.':'La raison de chaque suggestion est affichée sous sa source.');
+      if(!cards.length)list.append(el('p',isFollowed?'Aucune publication suivie. Découvrez les communautés ouvertes.':'Aucune publication visible pour cette page.','hint'));
+      const reasons={SUBSCRIBED:'Communauté suivie',INTEREST:'Thème commun',LOCAL:'Même localité',DISCOVERY:'À découvrir'};
+      for(const item of cards){
+        const entry=el('article',undefined,'item');
+        entry.append(el('strong',item.communityName),el('small',(reasons[item.reason]??'')+' · '+date(item.createdAt),'hint'));
+        if(item.title)entry.append(el('h3',item.title));
+        entry.append(el('p',item.body));
+        entry.append(action('Voir la source',async()=>{try{if(valid())await open(item.communityId,item.id);}catch(e){showError(e);}}));
+        list.append(entry);
+      }
+      previous.disabled=page===0;next.disabled=!data.more;
+      if(!isFollowed&&group&&navigator.onLine&&cards.length>=9){
+        const picks=await Promise.all(['FEED_NATIVE','FORUM_NATIVE'].map(p=>app.adSurface(p).catch(()=>null)));
+        if(!valid())return;
+        const ids=new Set();
+        for(const ad of picks){
+          if(!ad?.headline||ad.kind!=='SPONSORED_SANDBOX'||!ad.campaignId||ids.has(ad.campaignId)||cards.length<9*(ids.size+1))continue;
+          const entry=el('article',undefined,'eco-ad-surface');entry.append(el('strong','Contenu sponsorisé · simulation'),el('h3',ad.headline),el('p',ad.body));
+          list.insertBefore(entry,list.children[8+10*ids.size]??null);ids.add(ad.campaignId);
+        }
+      }
+    }catch(e){if(valid()){note.textContent='Fil indisponible sur cet appareil. Réessayez une fois connecté.';previous.disabled=page===0;}}
+  };
+  hub.addEventListener('toggle',()=>{if(hub.open)void loadForum();});
+  window.addEventListener('eco:context-changed',()=>{generation++;list.replaceChildren();note.textContent='';hub.open=false;page=0;order='discovery';activeId='';workspace.hidden=true;feedRoot.replaceChildren();results.replaceChildren();mineRoot.replaceChildren();mine=[];});
   const refresh=async()=>{try{await Promise.all([renderMine(),search()]);if(activeId&&mine.some(c=>c.id===activeId))await open(activeId);}catch(e){showError(e);}};
   return{refresh,my:()=>mine.slice()};
 }

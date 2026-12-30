@@ -1,11 +1,11 @@
 Eco-System sessions and onboarding release authorized by founder
 release: 1.5.2.45-fiscalibre-host
-date: 2026-12-07
+date: 2026-12-30
 mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
-baseline_source: 0de8b553382c03bad43444c7213bb2ef0346e318
+baseline_source: 47daaff4ed89d629a3f760f52c8911479b7a235f
 qualification: complete governed CI, Chromium and WebKit on exact source
-scope: sessions variant A, SW 307 ERR_FAILED fix, un-frozen confrontation modal, Android/iOS PWA PNG icons, onboarding sync, and N-manager Bureau support
+scope: J01-J07 tranche 1 - historical cash, automatic cell priority, rotation equity, group labels and continuity, online shop promotion, founder aggregates
 backup_scope: D1_AND_EXACT_SOURCE_ONLY
 real_money_enabled: false
 field_acceptance: NOT_ACCEPTED

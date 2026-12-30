@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CellPriorities} from '../.build/workers/api/src/cell-priority.js';
+import {GroupLiveHub} from '../.build/workers/api/src/group-live-hub.js';
+const storage=()=>{const map=new Map();return {get:async k=>map.get(k),put:async(k,v)=>map.set(k,structuredClone(v)),list:async()=>new Map()};};
+const cell={meetingId:'session',membershipId:'member',rubricId:'r1'};
+test('12 secondes sans saisie, 20 secondes au maximum, reprise après hibernation et aucune prolongation',async()=>{
+ let now=0; const s=storage(),p=new CellPriorities(s,()=>now);
+ await p.signal(cell,'A','CELL_FOCUS');now=11999;
+ assert.equal(await p.allows(cell,'B'),false);
+ now=12000;assert.equal(await p.allows(cell,'B'),true);
+ await p.signal(cell,'B','CELL_FOCUS');
+ now=21000;await p.signal(cell,'B','TYPING');
+ now=31999;assert.equal((await p.signal(cell,'B','TYPING')).row.expires,32000);
+ assert.equal(await new CellPriorities(s,()=>now).allows(cell,'A'),false);
+ now=32000;assert.equal(await p.allows(cell,'A'),true);
+});
+test('Le hub arbitre deux demandes simultanées, conserve cinq rubriques, rejette un tiers et libère à validation',async()=>{
+ const signals=[];const hub=new GroupLiveHub({storage:storage(),getWebSockets:tag=>tag==='manager'?[{send:v=>signals.push(JSON.parse(v))}]:[]},{});
+ const send=(userId,eventType,addr=cell,manager=true)=>hub.webSocketMessage({deserializeAttachment:()=>({userId,manager}),send:v=>signals.push(JSON.parse(v))},JSON.stringify({type:'CLIENT_SIGNAL',eventType,payload:{kind:'FINANCIAL_CELL',priority:1,...addr,actorId:'fake'}}));
+ const ok=async(actorId,addr=cell)=>(await hub.fetch(new Request('https://local/cell-priority/check',{method:'POST',body:JSON.stringify({actorId,...addr})}))).status;
+ await Promise.all([send('A','CELL_FOCUS'),send('B','CELL_FOCUS')]);
+ assert.equal(await ok('A'),200);assert.equal(await ok('B'),409);
+ for(let i=2;i<=5;i++)await send(String(i),'CELL_FOCUS',{...cell,rubricId:'r'+i});
+ assert.equal(await ok('A',{...cell,rubricId:'r5'}),409);
+ await send('B','FINANCIAL_DRAFT_CLEAR');assert.equal(await ok('B'),409);
+ await send('A','FINANCIAL_DRAFT_CLEAR');assert.equal(await ok('B'),200);
+ await send('X','CELL_FOCUS',cell,false);assert.equal(await ok('A'),200);
+ assert.ok(signals.some(x=>x.type==='CELL_PRIORITY'&&x.row.actorId==='A'));
+ assert.ok(signals.some(x=>x.error==='MANAGER_REQUIRED'));
+});

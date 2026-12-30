@@ -1,3 +1,4 @@
+import {readCalendar,verifyFunding,verifyPot} from '../../completion/src/tontine-equity.js';
 import type {LaunchRubricPlan, GroupProjectLaunchProfile} from '../../contracts/src/index.js';
 import { PlatformKernel, type DeviceCapabilities } from '../../platform-kernel/src/index.js';
 import { InMemoryPlatformRepository } from '../../repositories/src/index.js';
@@ -9,7 +10,7 @@ import {hasManagerRole, makeId, type CashboxReconciliationRecord, type CashboxSn
 import { COMPLETION_WORKFLOWS, suggestTontineSchedule as suggestTontineScheduleLocal, buildLoanSchedule, applyLoanPayment, type CompletionKind, type CompletionRecord, type TontineScheduleConstraint, type TontineScheduleResult, type LoanScheduleRow } from '../../completion/src/index.js';
 import { starterRubricFacetsForName } from '../../rubrics/src/index.js';
 import { simulatePeriodicLoan, summarizePeriodicLoan } from '../../loan-simulator/src/index.js';
-import { allocateSavingsYield, splitInterestPool, simulateWorkbookYieldPipeline, allocateCapitalAtWorkYield, allocateCapitalTimeYield, allocateAttributedProductiveYield, eligibleSavingsDeposits, allocateBorrowerReward, SAVINGS_YIELD_POLICY_PRESETS } from '../../savings-yield/src/index.js';
+import { savingsLoanProof, allocateSavingsYield, splitInterestPool, simulateWorkbookYieldPipeline, allocateCapitalAtWorkYield, allocateCapitalTimeYield, allocateAttributedProductiveYield, eligibleSavingsDeposits, allocateBorrowerReward, SAVINGS_YIELD_POLICY_PRESETS } from '../../savings-yield/src/index.js';
 import { buildFinancialRecap, buildSessionRecap, buildClosingCarryover } from '../../recap-engine/src/index.js';
 import { diagnoseGroup } from '../../group-doctor/src/index.js';
 import { IndexedDbSovereignStore, createEcoVault, openEcoVault, validateSovereignJournalEvents, type SovereignSnapshot } from '../../offline-sovereign/src/index.js';
@@ -739,13 +740,21 @@ export class ConnectedApplication {
     if(!encrypted.length)throw Error(skippedUnchanged.length?'BROADCAST_NO_CHANGED_MEMBERS':'BROADCAST_NO_PAIRED_MEMBERS');
     const bundle=createBroadcastBundle(this.activeGroupId,encrypted,input.ttlMinutes??30),[frames,targetedFrames]=await Promise.all([encodeBroadcastFrames(bundle,180),encodeTargetedBroadcastFrames(bundle,165)]);return{bundle,frames,targetedFrames,included,unpaired,skippedUnchanged,nextCursor,projectionVersion:snapshot.projectionVersion};
   }
-  async receiveEcoBroadcast(bundle:EcoBroadcastBundle,membershipId?:string):Promise<EcoMemberCapsule>{
+  async previewEcoBroadcast(bundle:EcoBroadcastBundle){
+    const capsule=await this.receiveEcoBroadcast(bundle,undefined,true);
+    return {generatedAt:capsule.generatedAt,expiresAt:capsule.expiresAt,version:capsule.projectionVersion??0,
+      sections:Object.keys(capsule.projection).length};
+  }
+  async receiveEcoBroadcast(bundle:EcoBroadcastBundle,membershipId?:string,previewOnly=false):Promise<EcoMemberCapsule>{
+    const origin=[this.tenantId,this.actorId,this.activeGroupId];
+    const ensureOrigin=()=>{if(this.tenantId!==origin[0]||this.actorId!==origin[1]||this.activeGroupId!==origin[2])throw Error('FORBIDDEN_SCOPE');};
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(bundle.groupId!==this.activeGroupId)throw Error('BROADCAST_WRONG_GROUP');
     const members=await this.listMembers(),own=membershipId?members.find(x=>x.id===membershipId):members.find(x=>x.userId===this.actorId);if(!own)throw Error('MEMBERSHIP_NOT_FOUND');
     const key=await this.sovereign.relayKey(this.tenantId,this.activeGroupId,own.id);if(!key)throw Error('RELAY_PAIRING_REQUIRED');
     const encrypted=bundle.capsules.find(x=>x.membershipId===own.id);if(!encrypted)throw Error('BROADCAST_NO_CAPSULE_FOR_MEMBER');
     const material:EcoRelayPairingMaterial={protocolVersion:1,membershipId:own.id,keyId:key.keyId,rawKey:key.rawKey,createdAt:key.createdAt},capsule=await decryptMemberCapsule(bundle.groupId,encrypted,material,bundle.expiresAt);
     const path='/api/v1/relay/member-capsule/'+encodeURIComponent(bundle.groupId)+'/'+encodeURIComponent(own.id),seenPath='/api/v1/relay/seen-transfers/'+encodeURIComponent(bundle.groupId)+'/'+encodeURIComponent(own.id),existing=await this.cached<EcoMemberCapsule>(path),seen=await this.cached<string[]>(seenPath)??[];
+    ensureOrigin();
     const incomingDigest=capsule.projectionDigest??await this.sha256Hex(JSON.stringify(capsule.projection)),incomingVersion=Number(capsule.projectionVersion??0),existingDigest=existing?(existing.projectionDigest??await this.sha256Hex(JSON.stringify(existing.projection))):undefined,existingVersion=Number(existing?.projectionVersion??0);
     if(existing){
       if(incomingVersion<existingVersion)throw Error('BROADCAST_STALE_PROJECTION');
@@ -753,7 +762,8 @@ export class ConnectedApplication {
       if((incomingVersion===existingVersion&&incomingDigest===existingDigest)||seen.includes(bundle.transferId))return existing;
     }
     const normalized:EcoMemberCapsule={...capsule,schemaVersion:1,projectionVersion:incomingVersion,projectionDigest:incomingDigest};
-    await this.saveCached(path,normalized,'RELAY');await this.saveCached(seenPath,[...seen.filter(x=>x!==bundle.transferId).slice(-255),bundle.transferId],'RELAY');
+    ensureOrigin();if(previewOnly)return normalized;
+    await this.saveCached(path,normalized,'RELAY');ensureOrigin();await this.saveCached(seenPath,[...seen.filter(x=>x!==bundle.transferId).slice(-255),bundle.transferId],'RELAY');
     if(typeof window!=='undefined'&&typeof CustomEvent!=='undefined')window.dispatchEvent(new CustomEvent('eco:member-capsule-updated',{detail:{groupId:bundle.groupId,membershipId:own.id,projectionVersion:incomingVersion,transferId:bundle.transferId}}));
     return normalized;
   }
@@ -1220,6 +1230,65 @@ export class ConnectedApplication {
     }catch{}
     return visible;
   }
+  async preparePersonalOffline(refresh=false){
+    const groupId=this.activeGroupId,actor=this.actorId,tenant=this.tenantId;
+    if(!actor||!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const same=()=>{if(groupId!==this.activeGroupId||actor!==this.actorId||tenant!==this.tenantId)throw Error('GROUP_CHANGED');};
+    const base=groupId?'/api/v1/groups/'+encodeURIComponent(groupId):'';
+    const rows:{label:string;present:boolean;at:string|null}[]=[];
+    const pending=this.outbox.list().some(x=>x.actorId===actor&&x.tenantId===tenant&&!['CONFIRMED','CANCELLED'].includes(x.status)&&String((x.payload as any).groupId??'')===String(groupId??''));
+    const request=refresh&&!this.isOffline()&&!pending;
+    const fetchCopy=async(label:string,path:string)=>{
+      same();
+      if(request)await this.request(path,{cache:'no-store'}).catch(()=>null);
+      await this.flushSnapshotWrites();same();
+      const s=await this.readSnapshots.get<any>(this.offlineReadKey(path)).catch(()=>undefined);same();
+      rows.push({label,present:s?.body!=null,at:s?.lastSyncedAt??null});
+      return s?.body;
+    };
+    if(groupId){
+      const me=await fetchCopy('Mon profil dans le groupe',base+'/me');
+      if(!me?.membership&&!me?.isManager)throw Error('FORBIDDEN_SCOPE');
+      if(me.membership?.id)await fetchCopy('Mon relevé',base+'/members/'+encodeURIComponent(me.membership.id)+'/statement');
+      for(const [label,path] of [['Séances','/meetings'],['Rubriques','/rubrics'],['Règlement','/operating-policy'],['Alertes','/notifications'],['Forums de groupe','/community/hubs']] as const)await fetchCopy(label,base+path);
+    }
+    await fetchCopy('Communautés','/api/v1/communities?mine=true');
+    await fetchCopy('Forum global','/api/v1/forum/discovery?order=discovery&page=0');
+    await fetchCopy('Suivis','/api/v1/forum/discovery?order=followed&page=0');
+    await fetchCopy('J’ai / Je veux',this.adRoute()+'/board');
+    return {rows,pending,request};
+  }
+  async meetingOfflineCoverage(refresh=false){
+    const groupId=this.activeGroupId,actor=this.actorId,tenant=this.tenantId;
+    if(!groupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    const base='/api/v1/groups/'+encodeURIComponent(groupId);
+    const unchanged=()=>groupId===this.activeGroupId&&actor===this.actorId&&tenant===this.tenantId;
+    const same=()=>{if(!unchanged())throw Error('GROUP_CHANGED');};
+    if(!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const canRead=refresh&&!this.isOffline()&&!this.outbox.list().some(x=>
+      !['CONFIRMED','CANCELLED'].includes(x.status)&&String((x.payload as any).groupId??'')===groupId);
+    const load=async(path:string)=>{
+      same();
+      if(canRead)await this.request(path,{cache:'no-store'}).catch(()=>null);
+      await this.flushSnapshotWrites();same();
+      return this.readSnapshots.get<any>(this.offlineReadKey(path)).catch(()=>undefined);
+    };
+    const me=await load(base+'/me');same();
+    if(!me?.body?.isManager)throw Error('FORBIDDEN_SCOPE');
+    const paths=[
+      ['Membres','/members'],['Séances','/meetings'],['Rubriques','/rubrics'],['Règles','/operating-policy'],
+      ['Journal de caisse','/ledger'],['Rapprochements','/cashbox/reconciliations'],['Prêts','/completion?kind=LOAN'],
+      ['Cycles','/completion?kind=TONTINE_CYCLE'],['Parts','/completion?kind=TONTINE_SHARE'],['Dossiers','/completion?'],
+      ['Dépenses des feuilles','/expenses?scope=SHEET'],['Épargne et intérêts','/savings-yield/source-data']
+    ];
+    const rows=[];
+    for(const [label,suffix] of paths){
+      const snapshot=await load(base+suffix);same();
+      const available=Boolean(snapshot&&snapshot.body!=null&&(suffix!=='/ledger'||Array.isArray(snapshot.body.cashAccountIds)));
+      rows.push({label,available,at:snapshot?.lastSyncedAt??snapshot?.updatedAt??null});
+    }
+    return {groupId,canRead,rows};
+  }
   async groupOperatingPolicy(options:{snapshotOnly?:boolean}={}):Promise<GroupOperatingPolicy>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/operating-policy`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async updateGroupOperatingPolicy(policy:GroupOperatingPolicy):Promise<Group>{
     if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');
@@ -1545,8 +1614,19 @@ export class ConnectedApplication {
   async saveValueDiscoveryProfile(input:any):Promise<any>{return this.request('/api/v1/value-discovery/profile',{method:'PUT',body:JSON.stringify(input)});}
   async valueDiscoverySuggestions(limit=30):Promise<any[]>{const r=await this.request('/api/v1/value-discovery/suggestions?limit='+String(limit)) as any;return r.items??[];}
   async microAds(filters:{locality?:string;type?:'SEEK'|'OFFER';includeClosed?:boolean}={}):Promise<any[]>{if(!this.activeGroupId)return[];const p=new URLSearchParams();if(filters.locality)p.set('locality',filters.locality);if(filters.type)p.set('type',filters.type);if(filters.includeClosed)p.set('includeClosed','1');const r=await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads?'+p) as any;return r.items??[];}
-  async createMicroAd(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads',{method:'POST',body:JSON.stringify(input)});}
-  async microAdAction(id:string,action:'publish'|'close'|'report'|'promote',input:any={}):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/micro-ads/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:JSON.stringify(input)});}
+  private adRoute(){return '/api/v1/'+(this.activeGroupId?'groups/'+encodeURIComponent(this.activeGroupId)+'/':'')+'micro-ads';}
+  private localAdPath(){return this.adRoute()+'/private-draft';}
+  async localAdDraft(){return this.cached<Record<string,string>>(this.localAdPath());}
+  async keepAdDraft(input:Record<string,string>|null){
+    if(!this.actorId||!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const path=this.localAdPath(),id=this.offlineReadKey(path),actorId=this.actorId,tenantId=this.tenantId;
+    const body=input?{text:String(input.text??'').slice(0,700),category:String(input.category??'').slice(0,120),locality:String(input.locality??'').slice(0,180),type:input.type==='OFFER'?'OFFER':'SEEK',audience:String(input.audience??''),durationDays:String(input.durationDays??'7'),updatedAt:new Date().toISOString()}:null;
+    await this.readSnapshots.save({id,actorId,tenantId,path,body,source:'LOCAL'});
+  }
+  async microAdBoard():Promise<any[]>{const result=await this.request(this.adRoute()+'/board') as any;return result.items??[];}
+  async respondToAd(id:string,input:{kind:string;text?:string;active?:boolean}){return this.request(this.adRoute()+'/board/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify(input)});}
+  async createMicroAd(input:any):Promise<any>{return this.request(this.adRoute(),{method:'POST',body:JSON.stringify(input)});}
+  async microAdAction(id:string,action:'publish'|'close'|'report'|'promote',input:any={}):Promise<any>{return this.request(this.adRoute()+'/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:JSON.stringify(input)});}
   async anticipation():Promise<{items:any[];signals:any[]}>{if(!this.activeGroupId)return{items:[],signals:[]};return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation');}
   async createAnticipationDraft():Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation',{method:'POST',body:'{}'});}
   async transitionAnticipation(id:string,action:'validate'|'complete'|'archive'):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/anticipation/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:'{}'});}
@@ -1896,7 +1976,7 @@ export class ConnectedApplication {
       this.outbox.markConfirmedByKey(this.tenantId,this.actorId,operationKey);
       await this.persistOutbox();return result;
     }catch(error){
-      if(error instanceof Error&&['CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT'].includes(error.message)){this.outbox.markConflictByKey(this.tenantId,this.actorId,operationKey);await this.persistOutbox();throw error;}
+      if(error instanceof Error&&['CELL_PRIORITY_BUSY','CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT'].includes(error.message)){this.outbox.markConflictByKey(this.tenantId,this.actorId,operationKey);await this.persistOutbox();throw error;}
       if(error instanceof Error&&(error.message==='NETWORK_UNAVAILABLE'||/^HTTP_5\d\d$/.test(error.message))){
         await this.persistOutbox();
         return{status:'QUEUED_SYNC',queued:true,current,target:input.targetAmount,outbox:item};
@@ -2300,10 +2380,13 @@ export class ConnectedApplication {
     const eventPrincipal=eventPayments.reduce((n:number,x:any)=>n+x.principalPaid,0),eventInterest=eventPayments.reduce((n:number,x:any)=>n+x.interestPaid,0),periodPrincipal=normalizedPeriods.reduce((n:number,x:any)=>n+x.principalPaid,0),periodInterest=normalizedPeriods.reduce((n:number,x:any)=>n+x.interestPaid,0);
     const repayments=(eventPrincipal>0?eventPayments.filter((x:any)=>x.principalPaid>0).map((x:any)=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})):normalizedPeriods.filter((x:any)=>x.principalPaid>0).map((x:any)=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.principalPaid})));
     const interestReceipts=(eventInterest>0?eventPayments.filter((x:any)=>x.interestPaid>0).map((x:any)=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})):normalizedPeriods.filter((x:any)=>x.interestPaid>0).map((x:any)=>({memberId:x.memberId,meetingId:x.meetingId,loanId:x.loanId,amount:x.interestPaid})));
-    const recoveredInterestFinal=Math.max(recoveredInterest,eventInterest,periodInterest);
+    const localProof=savingsLoanProof(this.tenantId,this.activeGroupId,ordered,ledgerState.entries??[],loanRows,sheetEvents);
+    const pendingPaidInterest=pendingPayments.reduce((n:number,p:any)=>n+Number(p.interestPaid??0),0);
+    const recoveredInterestFinal=cached?.loanEvidence?.interest?baseRecovered+Math.max(pendingInterest,pendingPaidInterest):
+      localProof.hasInterest?localProof.payments.reduce((n,p)=>n+p.interestPaid,0)+Math.max(pendingInterest,pendingPaidInterest):Math.max(recoveredInterest,eventInterest,periodInterest);
     for(const period of pendingPeriods){const index=normalizedPeriods.findIndex(x=>x.loanId===period.loanId&&x.meetingId===period.meetingId);if(index<0)normalizedPeriods.push(period);else normalizedPeriods[index]={...period,principalPaid:normalizedPeriods[index].principalPaid+period.principalPaid,interestPaid:normalizedPeriods[index].interestPaid+period.interestPaid};}
     const meetingIndex=new Map(ordered.map((m,i)=>[m.id,i])),loanSheetEvents=(sheetEvents as any[]).filter((x:any)=>{const d=x.data??{},rubric=rubricMap.get(String(d.rubricId??'')),name=norm(rubric?.name),system=String((rubric?.facets as any)?.custom?.systemKey??'').toUpperCase();return String(d.direction??'').toUpperCase()==='OUT'&&(system==='LOAN'||/pret|emprunt|loan/.test(name))&&!/timbre|stamp/.test(name);});
-    const loanDisbursements=loanSheetEvents.map((x:any)=>{const d=x.data??{},meetingId=String(d.meetingId??'');return{loanId:String(d.loanId??x.id),memberId:String(d.membershipId??''),meetingId,session:(meetingIndex.get(meetingId)??0)+1,amount:Math.abs(Number(d.amount??0)),rubricId:String(d.rubricId??''),createdAt:String(x.createdAt??x.updatedAt??'')}}).filter((x:any)=>x.meetingId&&x.amount>0);
+    const loanDisbursements:any[]=(localProof.hasMovement?localProof.disbursements:(cached?.loanDisbursements??[])).filter((x:any)=>x.ledgerEntryId&&!localProof.reversed.has(x.ledgerEntryId)&&!x.localPending);
     loanDisbursements.push(...pendingDisbursements);
     const disbursementMeetingByLoan=new Map<string,string>();for(const e of loanSheetEvents){const loanId=String(e.data?.loanId??'');if(loanId&&e.data?.meetingId)disbursementMeetingByLoan.set(loanId,String(e.data.meetingId));}
     const localLoanDebts=(loanRows as any[]).filter((x:any)=>['DISBURSED','REPAYING'].includes(String(x.data?.completionState??''))).map((x:any)=>{
@@ -2315,9 +2398,9 @@ export class ConnectedApplication {
     const repaymentByMember=new Map<string,number>();for(const p of eventPayments)repaymentByMember.set(p.memberId,(repaymentByMember.get(p.memberId)??0)+Number(p.principalPaid??0));
     const historicalLoanDebts=loanSheetEvents.map((e:any,index:number)=>{const d=e.data??{},rubric=rubricMap.get(String(d.rubricId??'')),memberId=String(d.membershipId??''),gross=Math.abs(Number(d.amount??0)),availableRepayment=repaymentByMember.get(memberId)??0,used=Math.min(gross,availableRepayment);repaymentByMember.set(memberId,Math.max(0,availableRepayment-used));const principal=Math.max(0,gross-used),rate=Number(rubric?.policies?.loan?.rateBasisPointsPerPeriod??0),sourceMeetingId=String(d.meetingId??''),sourceIndex=meetingIndex.get(sourceMeetingId),later=sourceIndex===undefined?[]:ordered.slice(sourceIndex+1),periodInterest=rate>0?Math.round(principal*rate/10000):0,interest=later.length&&periodInterest>0?periodInterest:0,nextInterestProjected=later.at(-1)?.status==='closed'?periodInterest:0;return{loanId:String(d.loanId??e.id??('historical-loan-'+index)),memberId,rubricId:String(d.rubricId??''),title:String(rubric?.name??e.title??'Prêt historique'),principal,interest,nextInterestProjected,totalDue:principal+interest,totalIncludingNextInterest:principal+interest+nextInterestProjected,rateBasisPointsPerPeriod:rate,paymentPriority:String(rubric?.policies?.loan?.paymentPriority??'CAPITAL_FIRST'),interestTiming:String(rubric?.policies?.loan?.interestTiming??'NEXT_SESSION_DUE'),interestSourceClosedMeetingId:sourceMeetingId,derivedFromLegacySheet:true};}).filter((x:any)=>x.memberId&&x.principal>0);
     const loanDebtById=new Map<string,any>();for(const debt of (cached?.loanDebts??[]))if(debt?.loanId)loanDebtById.set(String(debt.loanId),debt);for(const debt of historicalLoanDebts)if(debt?.loanId&&!loanDebtById.has(String(debt.loanId)))loanDebtById.set(String(debt.loanId),debt);for(const debt of localLoanDebts)if(debt?.loanId)loanDebtById.set(String(debt.loanId),debt);for(const loan of loanRows)if(['CLOSED','CANCELLED','REJECTED'].includes(String(loan.data?.completionState??'')))loanDebtById.delete(String(loan.id));const loanDebts=[...loanDebtById.values()];
-    const outstandingPrincipal=loanDebts.reduce((n:number,x:any)=>n+Number(x.principal??0),0),outstandingInterest=loanDebts.reduce((n:number,x:any)=>n+Number(x.interest??0),0),nextInterestProjected=loanDebts.reduce((n:number,x:any)=>n+Number(x.nextInterestProjected??0),0),otherDebt=Number(cached?.totals?.otherDebt??0),totalDebt=outstandingPrincipal+outstandingInterest+otherDebt,totalDebtIncludingNextInterest=totalDebt+nextInterestProjected,totalPrincipalRepaid=Math.max(eventPrincipal,periodPrincipal,Number(cached?.totals?.totalPrincipalRepaid??0)),totalSavings=effectiveDeposits.reduce((n:number,x:any)=>n+Number(x.amount??0),0),healthLeft=totalPrincipalRepaid+recoveredInterestFinal-totalDebt,healthWithNextLeft=totalPrincipalRepaid+recoveredInterestFinal-totalDebtIncludingNextInterest;
+    const outstandingPrincipal=loanDebts.reduce((n:number,x:any)=>n+Number(x.principal??0),0),outstandingInterest=loanDebts.reduce((n:number,x:any)=>n+Number(x.interest??0),0),nextInterestProjected=loanDebts.reduce((n:number,x:any)=>n+Number(x.nextInterestProjected??0),0),otherDebt=Number(cached?.totals?.otherDebt??0),totalDebt=outstandingPrincipal+outstandingInterest+otherDebt,totalDebtIncludingNextInterest=totalDebt+nextInterestProjected,totalPrincipalRepaid=cached?.loanEvidence?.principal?Number(cached.totals.totalPrincipalRepaid)+pendingPayments.reduce((n:number,p:any)=>n+Number(p.principalPaid??0),0):localProof.hasPrincipal?localProof.payments.reduce((n,p)=>n+p.principalPaid,0)+pendingPayments.reduce((n:number,p:any)=>n+Number(p.principalPaid??0),0):Math.max(eventPrincipal,periodPrincipal,Number(cached?.totals?.totalPrincipalRepaid??0)),totalSavings=effectiveDeposits.reduce((n:number,x:any)=>n+Number(x.amount??0),0),healthLeft=totalPrincipalRepaid+recoveredInterestFinal-totalDebt,healthWithNextLeft=totalPrincipalRepaid+recoveredInterestFinal-totalDebtIncludingNextInterest;
     const effectiveRepayments=repayments.length?repayments:(cached?.repayments??[]),effectiveInterestReceipts=interestReceipts.length?interestReceipts:(cached?.interestReceipts??[]);
-    return{generatedAt:new Date().toISOString(),source:'LOCAL_LEDGER_RECEIPTS_AND_SOVEREIGN_JOURNAL',sourceDetail:'LAST_KNOWN_GOOD_PLUS_LOCAL_LEDGER_SHEETS_LOAN_PERIODS_AND_SOVEREIGN_JOURNAL',loanDisbursements,distributionPolicy:cached?.distributionPolicy??{eligibilityPolicy:'ALL_DEPOSITS',classicShareBasisPoints:7000,schoolShareBasisPoints:1000,borrowerShareBasisPoints:0,officeShareBasisPoints:2000,reserveShareBasisPoints:0,borrowerWeightMode:'VOLUME_TIME_INTEREST',eligibleThroughClassic:10,eligibleThroughSchool:7,poolingMode:'POOLED',residualPolicy:'TIME_WEIGHTED',recordId:null},members:members.map(m=>({id:m.id,displayName:m.displayName,status:m.status})),rubrics:savingsRubrics.map(r=>({id:r.id,name:r.name})),meetings:ordered.map((m,i)=>({id:m.id,title:m.title,session:i+1,scheduledAt:m.scheduledAt??m.openedAt,status:m.status})),deposits:effectiveDeposits,savingsSeries,repayments:effectiveRepayments,interestReceipts:effectiveInterestReceipts,loanPeriods:normalizedPeriods.length?normalizedPeriods:(cached?.loanPeriods??[]),loanDebts,closedLoanIds:loanRows.filter(x=>['CLOSED','CANCELLED','REJECTED'].includes(String(x.data?.completionState??''))).map(x=>x.id),otherDebts:cached?.otherDebts??[],totals:{classicPrincipal,schoolPrincipal,totalPrincipal:classicPrincipal+schoolPrincipal,totalSavings,totalPrincipalRepaid,recoveredInterest:recoveredInterestFinal,outstandingPrincipal,outstandingInterest,nextInterestProjected,otherDebt,totalDebt,totalDebtIncludingNextInterest,cashBalance:Number(ledgerState.summary?.cashBalance??cached?.totals?.cashBalance??0)+pendingCashDelta},health:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - TOTAL_CURRENT_DEBT >= TOTAL_SAVINGS',left:healthLeft,right:totalSavings,difference:healthLeft-totalSavings,passes:healthLeft>=totalSavings},healthWithNext:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - (TOTAL_CURRENT_DEBT + NEXT_INTEREST) >= TOTAL_SAVINGS',left:healthWithNextLeft,right:totalSavings,difference:healthWithNextLeft-totalSavings,passes:healthWithNextLeft>=totalSavings},interestByAccount:cached?.interestByAccount??{},warnings:[...(recoveredInterestFinal===0?['NO_REALIZED_INTEREST_FOUND']:[]),...pendingWarnings],localPending:pendingFinancial.length>0,offline:true};
+    return{generatedAt:new Date().toISOString(),source:'LOCAL_LEDGER_RECEIPTS_AND_SOVEREIGN_JOURNAL',sourceDetail:'LAST_KNOWN_GOOD_PLUS_LOCAL_LEDGER_SHEETS_LOAN_PERIODS_AND_SOVEREIGN_JOURNAL',loanDisbursements,distributionPolicy:cached?.distributionPolicy??{eligibilityPolicy:'ALL_DEPOSITS',classicShareBasisPoints:7000,schoolShareBasisPoints:1000,borrowerShareBasisPoints:0,officeShareBasisPoints:2000,reserveShareBasisPoints:0,borrowerWeightMode:'VOLUME_TIME_INTEREST',eligibleThroughClassic:10,eligibleThroughSchool:7,poolingMode:'POOLED',residualPolicy:'TIME_WEIGHTED',recordId:null},members:members.map(m=>({id:m.id,displayName:m.displayName,status:m.status})),rubrics:savingsRubrics.map(r=>({id:r.id,name:r.name})),meetings:ordered.map((m,i)=>({id:m.id,title:m.title,session:i+1,scheduledAt:m.scheduledAt??m.openedAt,status:m.status})),deposits:effectiveDeposits,savingsSeries,repayments:effectiveRepayments,interestReceipts:effectiveInterestReceipts,loanPeriods:normalizedPeriods.length?normalizedPeriods:(cached?.loanPeriods??[]),loanDebts,closedLoanIds:loanRows.filter(x=>['CLOSED','CANCELLED','REJECTED'].includes(String(x.data?.completionState??''))).map(x=>x.id),otherDebts:cached?.otherDebts??[],totals:{classicPrincipal,schoolPrincipal,totalPrincipal:classicPrincipal+schoolPrincipal,totalSavings,totalPrincipalRepaid,recoveredInterest:recoveredInterestFinal,outstandingPrincipal,outstandingInterest,nextInterestProjected,otherDebt,totalDebt,totalDebtIncludingNextInterest,cashBalance:Number(ledgerState.summary?.cashBalance??cached?.totals?.cashBalance??0)+pendingCashDelta},health:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - TOTAL_CURRENT_DEBT >= TOTAL_SAVINGS',left:healthLeft,right:totalSavings,difference:healthLeft-totalSavings,passes:healthLeft>=totalSavings},healthWithNext:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - (TOTAL_CURRENT_DEBT + NEXT_INTEREST) >= TOTAL_SAVINGS',left:healthWithNextLeft,right:totalSavings,difference:healthWithNextLeft-totalSavings,passes:healthWithNextLeft>=totalSavings},interestByAccount:cached?.interestByAccount??{},warnings:[...(cached?.warnings??[]),...(recoveredInterestFinal===0?['NO_REALIZED_INTEREST_FOUND']:[]),...pendingWarnings],localPending:pendingFinancial.length>0,offline:true};
   }
   async previewSavingsYield(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return allocateSavingsYield(input);}
   async previewWorkbookSavingsYield(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return simulateWorkbookYieldPipeline(input);}
@@ -2330,6 +2413,7 @@ export class ConnectedApplication {
   async savingsYieldDoctor(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return diagnoseGroup(input);}
   async meetingAutopilot(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/meetings/autopilot-preview',{method:'POST',body:JSON.stringify(input)});}
 
+  splitSavingsPool(total:number,shares:Array<{key:string;basisPoints:number}>){return splitInterestPool(total,shares);}
   async previewInterestSplit(total:number,shares:Array<{key:string;basisPoints:number}>):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return splitInterestPool(total,shares);}
   async previewFinancialRecap(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return buildFinancialRecap(input);}
   async previewSessionRecap(meetingId:string,input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!(await this.listMeetings()).some(x=>x.id===meetingId))throw Error('MEETING_NOT_FOUND');return buildSessionRecap(input);}
@@ -2505,7 +2589,7 @@ export class ConnectedApplication {
   async transitionProgramHandover(planId:string,state:string,input:any={}):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/program-handovers/'+encodeURIComponent(planId)+'/transition',{method:'POST',body:JSON.stringify({state,...input})});}
   async economicProfile():Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/economic-profile');}
 
-  async createStockItem(input:{sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:'COMMERCIAL'|'POT_RESERVED'|'CONSIGNMENT'|'DEPOSIT_SALE';ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/stock',{method:'POST',body:JSON.stringify(input)});}
+  async createStockItem(input:{sellerDiscount?:number;sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:'COMMERCIAL'|'POT_RESERVED'|'CONSIGNMENT'|'DEPOSIT_SALE';ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/stock',{method:'POST',body:JSON.stringify(input)});}
   async marketSuppliers():Promise<any[]>{if(!this.activeGroupId)return[];const r=await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers') as any;return r.items??[];}
   async registerMarketSupplier(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers',{method:'POST',body:JSON.stringify(input)});}
   async marketProcurement():Promise<any>{if(!this.activeGroupId)return{procurements:[],credits:[],suppliers:[]};return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/procurements');}
@@ -2525,6 +2609,9 @@ export class ConnectedApplication {
   async ecoPulseProfile():Promise<any>{return this.request('/api/v1/pulse/profile');}
   async recordEcoPulse(input:{itemId:string;itemKind:string;action:'IMPRESSION'|'OPEN'|'DWELL_10S'|'COMPLETE'|'SAVE'|'SHARE'|'JOIN'|'RSVP'|'PURCHASE_INTENT'|'SEARCH_CLICK'|'SKIP'|'HIDE'|'NOT_INTERESTED';source:string;groupId?:string;locality?:string;tags?:string[]}):Promise<any>{return this.request('/api/v1/pulse/events',{method:'POST',body:JSON.stringify(input)});}
   async discoverInterestCommunities(input:{q?:string;locality?:string;tags?:string[];limit?:number}={}):Promise<any[]>{const p=new URLSearchParams();if(input.q)p.set('q',input.q);if(input.locality)p.set('locality',input.locality);if(input.tags?.length)p.set('tags',input.tags.join(','));if(input.limit)p.set('limit',String(input.limit));return this.request('/api/v1/communities?'+p);}
+  async forumDiscovery(order:'followed'|'discovery',page:number):Promise<any>{
+    return this.request('/api/v1/forum/discovery?order='+order+'&page='+page);
+  }
   async myInterestCommunities():Promise<any[]>{return this.request('/api/v1/communities?mine=true');}
   async createInterestCommunity(input:{name:string;description?:string;locality?:string;visibility?:'PUBLIC'|'PRIVATE';joinPolicy?:'OPEN'|'REQUEST';tags?:string[]}):Promise<any>{return this.request('/api/v1/communities',{method:'POST',body:JSON.stringify(input)});}
   async interestCommunity(id:string):Promise<any>{return this.request('/api/v1/communities/'+encodeURIComponent(id));}
@@ -2631,6 +2718,7 @@ export class ConnectedApplication {
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/completion/'+encodeURIComponent(id)+'/transition',{method:'POST',body:JSON.stringify({to,expectedVersion,patch,reason})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const current=(await this.listCompletion()).find(x=>x.id===id);if(!current)throw Error('COMPLETION_RECORD_NOT_FOUND');const kind=String(current.data.completionKind) as CompletionKind,spec=COMPLETION_WORKFLOWS[kind],state=String(current.data.completionState),version=Number(current.data.completionVersion??0);
     if(version!==expectedVersion)throw Error('COMPLETION_VERSION_CONFLICT');if(!(spec?.transitions[state]??[]).includes(to))throw Error('INVALID_COMPLETION_TRANSITION');
+    if(kind==='TONTINE_CYCLE'&&to==='COMPLETED')throw Error('TONTINE_SYNC_REQUIRED');
     const data={...current.data};for(const [key,value] of Object.entries(patch)){if(['completionKind','completionState','completionVersion'].includes(key))continue;data[key]=this.encodeCompletionValue(value);}data.completionState=to;data.completionVersion=version+1;if(reason)data.lastTransitionReason=reason.trim();
     const tags=[...current.tags.filter(x=>!x.startsWith('state:')),'state:'+to],next:CompletionRecord={...current,status:this.localCompletionStatus(to),tags,data,updatedAt:new Date().toISOString()};
     await this.saveLocalCompletion(next);await this.queueLocal('COMPLETION_TRANSITION_V1',{groupId:this.activeGroupId,id,to,expectedVersion,patch:structuredClone(patch),reason:reason??null},'completion-transition:'+id+':'+expectedVersion+':'+to);return next;
@@ -2673,9 +2761,11 @@ export class ConnectedApplication {
     const source=await this.transitionCompletion(exercise.id,'CARRIED_FORWARD',Number(exercise.data.completionVersion??0),{carriedForwardAt:new Date().toISOString(),nextExerciseLabel:nextLabel,nextExerciseOpeningCash:seed.openingCash,carryManifestId:seed.carryManifestId,successorExerciseId:next.id});
     return{source,next,seed};
   }
-  async createTontineCycle(input:{rubricId:string;name:string;rounds:number;potsPerRound:number;nominalPotAmount?:number}):Promise<CompletionRecord>{
+  async createTontineCycle(input:{rubricId:string;name:string;rounds:number;potsPerRound:number;nominalPotAmount?:number;equityUnit?:number;equityParts?:number;equityCalls?:number[]}):Promise<CompletionRecord>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!input.rubricId||!input.name.trim())throw Error('TONTINE_CYCLE_REQUIRED');if(!Number.isSafeInteger(input.rounds)||input.rounds<1||!Number.isSafeInteger(input.potsPerRound)||input.potsPerRound<1)throw Error('INVALID_TONTINE_CYCLE');
-    return this.createCompletion('TONTINE_CYCLE',{title:input.name,data:{rubricId:input.rubricId,rounds:input.rounds,potsPerRound:input.potsPerRound,currency:'XAF',nominalPotAmount:input.nominalPotAmount??null}});
+    const data={rubricId:input.rubricId,rounds:input.rounds,potsPerRound:input.potsPerRound,currency:'XAF',nominalPotAmount:input.nominalPotAmount??null,
+      ...(input.equityCalls?{equityUnit:input.equityUnit,equityParts:input.equityParts,equityCalls:JSON.stringify(input.equityCalls)}:{})};
+    readCalendar(data);return this.createCompletion('TONTINE_CYCLE',{title:input.name,data});
   }
   async addTontineShare(input:{cycleId:string;membershipId:string;label:string}):Promise<CompletionRecord>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');const cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===input.cycleId);if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
@@ -2690,12 +2780,23 @@ export class ConnectedApplication {
     const cycleId=String(share.data.cycleId??''),cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===cycleId);if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
     const maxRound=Number(cycle.data.rounds),pots=Number(cycle.data.potsPerRound);if(!Number.isSafeInteger(round)||round<1||round>maxRound)throw Error('TONTINE_ROUND_OUT_OF_RANGE');
     const siblings=(await this.listCompletion('TONTINE_SHARE')).filter(x=>x.id!==shareId&&String(x.data.cycleId??'')===cycleId&&Number(x.data.scheduledRound)===round&&String(x.data.completionState)!=='CANCELLED');if(siblings.length>=pots)throw Error('TONTINE_ROUND_CAPACITY_EXCEEDED');
+    if(cycle.data.equityCalls!=null){
+      const peers=(await this.listCompletion('TONTINE_SHARE')).filter(s=>s.id!==shareId&&s.data.cycleId===cycleId&&s.data.completionState!=='CANCELLED');
+      verifyFunding(cycle.data,round,[...peers.map(s=>Number(s.data.scheduledRound??0)),round],false);
+    }
     return this.transitionCompletion(shareId,'SCHEDULED',expectedVersion,{scheduledRound:round,scheduledSlot:siblings.length+1});
   }
   async serveTontineShare(shareId:string,input:{amount:number;expectedVersion:number;meetingId?:string}):Promise<{entry:LedgerEntry;share:CompletionRecord}>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!Number.isSafeInteger(input.amount)||input.amount<=0)throw Error('INVALID_AMOUNT');const key=makeId('benefit');
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/tontine/shares/'+encodeURIComponent(shareId)+'/serve',{method:'POST',body:JSON.stringify({...input,currency:'XAF',idempotencyKey:key})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const share=(await this.listCompletion('TONTINE_SHARE')).find(x=>x.id===shareId);if(!share)throw Error('TONTINE_SHARE_NOT_FOUND');if(String(share.data.completionState)!=='SCHEDULED')throw Error('TONTINE_SHARE_NOT_SCHEDULED');if(Number(share.data.completionVersion??0)!==input.expectedVersion)throw Error('COMPLETION_VERSION_CONFLICT');
+    const cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===share.data.cycleId);
+    if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
+    verifyPot(cycle.data,input.amount,'XAF');
+    if(cycle.data.equityCalls!=null){
+      const parts=(await this.listCompletion('TONTINE_SHARE')).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
+      verifyFunding(cycle.data,Number(share.data.scheduledRound),parts.map(s=>Number(s.data.scheduledRound??0)));
+    }
     const entry:any=await this.patchLocalCashMovement({amount:input.amount,direction:'out',kind:'tontine_benefit',sourceType:'tontine_share',sourceId:shareId,meetingId:input.meetingId,idempotencyKey:key,descriptionCode:'LEDGER_TONTINE_BENEFIT'});
     const data={...share.data,completionState:'SERVED',completionVersion:input.expectedVersion+1,benefitLedgerEntryId:entry.id,servedAt:new Date().toISOString()},next:CompletionRecord={...share,status:'DONE',tags:[...share.tags.filter(x=>!x.startsWith('state:')),'state:SERVED'],data,updatedAt:new Date().toISOString()};
     await this.saveLocalCompletion(next);await this.queueLocal('TONTINE_SERVE_V1',{groupId:this.activeGroupId,shareId,amount:input.amount,expectedVersion:input.expectedVersion,meetingId:input.meetingId??null,currency:'XAF',idempotencyKey:key},key);return{entry,share:next};
@@ -2818,6 +2919,7 @@ export class ConnectedApplication {
   kernelServices():readonly string[]{return KERNEL_SERVICE_IDS;}
   deviceCompatibility(capabilities:DeviceCapabilities){return{level:this.kernel.compatibility.classify(capabilities),capabilities:structuredClone(capabilities)};}
   safetyState(){return{realMoneyEnabled:false,manualCashLedgerEnabled:true,cloudAiBudgetEnabled:false,relayMediaEnabled:false};}
+  async founderOperations():Promise<any>{return this.request('/api/v1/founder/control/operations',{cache:'no-store'});}
   async founderControl():Promise<any>{return this.request('/api/v1/founder/control');}
   async createFounderContentTask(input:{key:string;title:string;status?:string;priority?:string;kind?:string;url?:string;note?:string}):Promise<any>{return this.request('/api/v1/founder/control/content',{method:'POST',body:JSON.stringify(input)});}
   async createFounderIncident(input:{key:string;title:string;priority?:string;source?:string;note?:string}):Promise<any>{return this.request('/api/v1/founder/control/incidents',{method:'POST',body:JSON.stringify(input)});}

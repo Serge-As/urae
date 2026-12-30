@@ -3,6 +3,29 @@ import {messages} from './i18n.js';
 export type RuntimeLocale = 'fr'|'en';
 
 const EXTRA_FR_EN: Record<string,string> = {
+  "Tontine Rotative":"Rotating savings group",
+  "Une tontine en nature ou hybride reste une configuration de la famille « Tontine Rotative ». Une association peut contenir zéro, une ou plusieurs tontines comme rubriques.":"An in-kind or hybrid pool is a type of rotating savings group. An association can have zero, one or several savings pools.",
+  "Préparer la séance hors ligne":"Prepare for an offline meeting",
+  "Actualiser les dossiers du groupe":"Refresh group records",
+  "Vérifier et valider la fiche":"Review and confirm member sheet",
+  "Suivant":"Next",
+  "Retour à la séance":"Return to the meeting",
+  "Les mots de mon groupe":"Group terminology",
+  "Choisissez les mots entendus en réunion. Exemple : « Nom » pour une part et « Caisse » pour une rubrique. Laissez un champ vide pour revenir au nom habituel. L’historique reste intact.":"Use terms familiar to your group, such as name for a share or fund for a category. Clear a field to restore its default. History is preserved.",
+  "Tontine":"Savings pool",
+  "Nombre maximum de pots par séance":"Maximum pots per meeting",
+  "Unités par séance":"Units per meeting",
+  "Vide pour un appel simple par séance. 0 pour une pause, 2 pour un double.":"Leave blank for one unit per meeting. Enter 0 for a break or 2 for a double call.",
+  "Attribution au membre":"Assign to a member",
+  "Enregistrer l’attribution":"Save assignment",
+  "Montant total du pot par part, hors frais":"Total pot per share, excluding fees",
+  "Vérifier cet appareil":"Check this device",
+  "Centre de pilotage Eco-System":"Eco-System control centre",
+  "Vérifiez les dossiers conservés sur cet appareil avant de quitter le réseau. Les modifications en attente seront rapprochées à la reconnexion. Les autres téléphones ne peuvent pas voir une saisie tant qu’ils sont déconnectés.":"Check the records saved on this device before going offline. Changes will be reconciled on reconnection. Other offline phones cannot see new entries.",
+  "Mise par unité en francs CFA":"Contribution per unit in CFA francs",
+  "Prix unitaire de référence en francs CFA":"Reference unit price in CFA francs",
+  "Remise vendeur en % (facultative)":"Seller discount in % (optional)",
+  "Eco conserve cinq points de la remise. Laissez vide pour un prix ordinaire.":"Eco keeps five percentage points of the discount. Leave blank for standard pricing.",
   'Votre carrefour de services':'Your service hub',
   'Trouvez ce dont votre groupe a besoin':'Find what your group needs',
   'Séances, finances, entraide, commerce et opportunités : ouvrez le service adapté. Les fonctions encore en préparation sont indiquées pour vous permettre de choisir en connaissance de cause.':'Meetings, finances, mutual support, commerce and opportunities: open the service you need. Features still in preparation are identified so you can make an informed choice.',
@@ -535,6 +558,64 @@ Object.assign(EXTRA_FR_EN,{
   'Contestation du Bureau':'Board dispute'
 });
 
+Object.assign(EXTRA_FR_EN,{
+  'Micro-annonces · Je cherche / Je propose':'Classifieds · Requests and offers','J’ai / Je veux':'I have / I want','J’ai / Je veux · Je cherche / Je propose':'I have / I want · Requests and offers',
+  'Qui pourra voir cette annonce ?':'Who will see this listing?', 'Mon groupe uniquement':'My group only',
+  'Toutes les personnes inscrites sur Eco':'Everyone registered on Eco','Choisir une audience':'Select an audience',
+  'Même catégorie':'Same category','Même localité':'Same area','Réponses à une annonce':'Matches for a listing',
+  'Ordre des annonces':'Sort listings','Pertinence':'Relevance','Plus récentes':'Newest','Plus commentées':'Most commented',
+  'Plus aimées':'Most liked','Plus vues':'Most viewed','Toutes les annonces':'All listings','Alertes à lire':'Unread alerts',
+  'Mes annonces':'My listings','Mes correspondances':'My matches','Voir toutes les annonces':'Show all listings',
+  'Nouvelle réponse · ouvrir la discussion':'New reply · open discussion','Voir le contact et la discussion':'Contact and discussion',
+  'Votre commentaire':'Your comment','Réponse visible par la même audience':'Reply visible to the same audience',
+  'Commenter':'Comment','J’aime':'Like','Retirer mon avis favorable':'Unlike','Discussion sur Eco':'Discussion on Eco',
+  'Les réponses sont classées dès la publication. Ces annonces ne sont ni publicité AdManager ni transaction. Le lien vers le Marketplace est facultatif.':'Results are ranked on publication. These listings are neither AdManager ads nor transactions. Linking to the marketplace is optional.'
+});
+Object.assign(EXTRA_FR_EN,{
+  "Découvrir Eco": "Explore Eco",
+  "Saisissez les cotisations, suivez les dettes et contrôlez la caisse à la fin de chaque séance.": "Record contributions, track debts and check cash at the end of each meeting.",
+  "Organisez les tours et vérifiez, pour chaque membre, le total versé et le total reçu hors frais.": "Plan turns and check how much each member paid and received, excluding fees.",
+  "Consultez vos versements et vos prochaines échéances. Avec Eco Relay, recevez votre relevé même sans Internet.": "Check your payments and upcoming dues. Use Eco Relay to receive your statement without internet access.",
+  "Un problème de connexion ?": "Trouble signing in?",
+  "Sur un appareil déjà utilisé, choisissez le même profil de navigateur et votre identifiant habituel. Ne supprimez pas les données du site.": "On a known device, use the same browser profile and your usual username. Keep website data intact.",
+  "Vérifier cet appareil": "Check this device",
+  "Télécharger le diagnostic": "Download diagnostic report"
+});
+Object.assign(EXTRA_FR_EN,{
+  "Envoyer": "Send",
+  "Recevoir": "Receive",
+  "Écouter le reçu": "Listen to receipt",
+  "Accepter le relevé": "Accept statement",
+  "Relevé personnel vérifié": "Verified personal statement",
+  "En attente de votre décision.": "Awaiting your decision.",
+  "Réception annulée. Le relevé local est inchangé.": "Transfer cancelled. The local statement is unchanged.",
+  "Transfert entre gestionnaires · options avancées": "Manager transfer · advanced options",
+  "Scannez le code ou choisissez un fichier Eco Pack. Vérifiez le résumé avant de l’accepter.": "Scan the code or select an Eco Pack file. Review the summary before accepting it.",
+  "Choisissez la séance. Préparez le code animé ou partagez le fichier Eco Pack avec un appareil déjà associé.": "Choose a meeting and prepare an animated code or share the Eco Pack file with a paired device."
+});
+Object.assign(EXTRA_FR_EN,{
+  "Forum global": "Global forum",
+  "Découverte": "Discover",
+  "Suivis · ordre chronologique": "Following · chronological order",
+  "La raison de chaque suggestion est affichée sous sa source.": "The reason for each suggestion appears under the source.",
+  "Voir la source": "View source",
+  "Communauté suivie": "Community you follow",
+  "Thème commun": "Shared topic",
+  "À découvrir": "Discover",
+  "Page précédente": "Previous page",
+  "Page suivante": "Next page",
+  "Aucune publication suivie. Découvrez les communautés ouvertes.": "No posts from communities you follow. Discover open communities.",
+  "Vos communautés, du plus récent au plus ancien.": "Your communities, newest first."
+});
+Object.assign(EXTRA_FR_EN,{
+  "Préparer mon appareil hors ligne": "Prepare my device for offline use",
+  "Conservez ici vos relevés, alertes et premières pages de discussion. La publication aux autres utilisateurs attend le réseau.": "Keep your statements, alerts and the first pages of discussions here. Publishing to other users requires a connection.",
+  "Vérifier les copies": "Check saved copies",
+  "Actualiser mes copies": "Update my copies",
+  "Conserver sur cet appareil": "Save on this device",
+  "Reprendre mon brouillon local": "Resume my local draft",
+  "Effacer le brouillon local": "Delete local draft"
+});
 const canonical = new Map<string,string>();
 for(const [key,fr] of Object.entries(messages.fr)){
   const en=(messages.en as Record<string,string>)[key];
