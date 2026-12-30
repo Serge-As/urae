@@ -16,3 +16,5 @@ J01 • Partage unique des intérêts au franc, contrôles des annulations et de
 Dépendance de test ws mise à jour de 8.23.1 à 8.23.4 avec son verrou npm. Aucun changement de données, de contrat métier ni de seuil d’audit.
 
 Correction du 31 décembre. L’essai de réouverture sans réseau a détecté une surcharge de couleur de fond. Conserver le fond d’origine de Canopée et le test de référence. Sur chaque séance ouverte, État et Répartir affichent une simulation privée, plafonnée par les soldes documentés et indépendante du journal. Les montants proposés ne deviennent que des brouillons dans les champs habituels. Vérifier le compte, le groupe, la séance, la version de la cellule, les droits et les réservations avant toute reprise. Aucune modification des priorités du règlement ni du moteur de remboursement.
+
+Installation sur réseau lent. Conserver les deux clés de navigation, les comparer aux empreintes du manifeste et ne mutualiser les réponses que si le contenu est identique. Conserver les limites de requêtes, le rejet des contenus corrompus et le cache précédent.

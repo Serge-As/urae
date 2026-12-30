@@ -211,11 +211,18 @@ self.addEventListener('install', event => {
     // fetched and stored. Download in bounded parallel batches for slow links,
     // skipping already-verified cached entries on resumed installs.
     const hasManifestHistory = Object.keys(manifestEntries).length > 0;
-    for (let offset=0; offset<APP_SHELL.length; offset+=6) {
-      const batch = APP_SHELL.slice(offset, offset + 6);
+    // The Worker serves the same document at / and /index.html. Avoid a second
+    // large download only when both compiled digests exist and are identical.
+    // Keep both cache keys and verify both again after an interrupted install.
+    const homeDigest=GENERATED_ASSET_HASHES['/'];
+    const sameHome=Boolean(self.crypto?.subtle && homeDigest && GENERATED_ASSET_HASHES['/index.html']===homeDigest);
+    const downloads=sameHome?APP_SHELL.filter(path=>path!=='/index.html'):APP_SHELL;
+    for (let offset=0; offset<downloads.length; offset+=6) {
+      const batch = downloads.slice(offset, offset + 6);
       const fetched=await Promise.all(batch.map(async path=>{
         try {
-          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return {status:'cached'};
+          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries) &&
+              (!sameHome || path!=='/' || await verifiedCachedAsset(cache,'/index.html',manifestEntries))) return {status:'cached'};
           return {status:'fulfilled',value:[path, await fetchReleaseAsset(path)]};
         } catch(reason) {
           return {status:'rejected',reason};
@@ -226,6 +233,11 @@ self.addEventListener('install', event => {
       const fatal=failures.find(x=>/^RELEASE_ASSET_(?:INTEGRITY|MIME|REDIRECT|MISSING):/.test(String(x.reason?.message??x.reason)));
       if(fatal)throw fatal.reason;
       const toStore=fetched.filter(x=>x.status==='fulfilled'&&x.value).map(x=>x.value);
+      const home=sameHome&&toStore.find(([path])=>path==='/');
+      if(home){
+        if(home[1].hash!==homeDigest)throw Error('RELEASE_ASSET_INTEGRITY:/');
+        toStore.push(['/index.html',{hash:homeDigest,response:home[1].response.clone()}]);
+      }
       if (toStore.length) {
         await Promise.all(toStore.map(([path, downloaded]) => safeCachePut(cache, path, downloaded.response)));
         for (const [path, downloaded] of toStore) {
