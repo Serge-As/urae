@@ -1,3 +1,5 @@
+## 30 décembre 2026 — candidate de livraison partielle sur la base publique 47daaff. Lire JALONS.md. Contrôle du solde de clôture, priorité automatique en séance, contrat de tontine et rapprochement individuel, vocabulaire, continuité locale, offres numériques et indicateurs fondateur. Les chantiers restants ne sont pas qualifiés. Aucune migration ni activation de paiement. FIELD_ACCEPTED=NOT_ACCEPTED.
+
 ## Chantier additif 10 lots (3 décembre 2026) — état local
 
 Branche `feat/eco-v46-ten-lots-20261203` issue de `0de8b553382c03bad43444c7213bb2ef0346e318` ; alignement documentaire public sur `Serge-As/utrae` (`docs/align-urae-public-20261203`). Ne pas modifier Fiscalibre ni les 65 workflows `.yml`. Ne pas pousser vers `main` ni déployer avant approbation et exécution du protocole terrain T01–T12. `realMoneyEnabled=false ; FIELD_ACCEPTED=NOT_ACCEPTED`. Crédits exacts non mesurables.

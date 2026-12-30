@@ -1,3 +1,5 @@
+## 30 décembre 2026 — candidate de livraison partielle sur la base publique 47daaff. Lire JALONS.md. Contrôle du solde de clôture, priorité automatique en séance, contrat de tontine et rapprochement individuel, vocabulaire, continuité locale, offres numériques et indicateurs fondateur. Les chantiers restants ne sont pas qualifiés. Aucune migration ni activation de paiement. FIELD_ACCEPTED=NOT_ACCEPTED.
+
 ## Six lots de l’audit — livraison vérifiée v44
 
 Les six lots autorisés après l’audit annoté sont implémentés et déployés.

@@ -1,3 +1,4 @@
+import {CellPriorities,addressOf} from './cell-priority.js';
 import {FinancialWorkCoordinator,deliverFinancialBundle,type FinancialWorkStorage} from './financial-work.js';
 import type {D1DatabaseLike} from '../../../packages/repositories/src/index.js';
 type LivePayload=Record<string,string|number|boolean|null>;
@@ -27,10 +28,17 @@ const cleanPayload=(value:unknown):LivePayload=>{
 export class GroupLiveHub{
   private recentSignals:GroupLiveSignal[]=[];
   private work:FinancialWorkCoordinator;
+  private priorities:CellPriorities;
+  private sendPriority(row:{started:number;expires:number},only?:WebSocket){
+    const data=JSON.stringify({type:'CELL_PRIORITY',row,now:Date.now()});
+    for(const socket of only?[only]:this.state.getWebSockets?.('manager')??[]){
+      try{socket.send(data);}catch{/* A disconnected manager will receive the active rows on reconnect. */}
+    }
+  }
   private mutationTail:Promise<unknown>=Promise.resolve();
   private generation?:string;
   private latestSeq?:number;
-  constructor(private readonly state:StateLike,private readonly env:unknown){this.work=new FinancialWorkCoordinator(state.storage);}
+  constructor(private readonly state:StateLike,private readonly env:unknown){this.work=new FinancialWorkCoordinator(state.storage);this.priorities=new CellPriorities(state.storage);}
   private serial<T>(run:()=>Promise<T>):Promise<T>{const task=this.mutationTail.then(run,run);this.mutationTail=task.then(()=>undefined,()=>undefined);return task;}
   private async streamGeneration(){if(!this.generation){this.generation=await this.state.storage.get<string>('stream-generation');if(!this.generation){this.generation=crypto.randomUUID();await this.state.storage.put('stream-generation',this.generation);}}return this.generation;}
   private managerEvent(event:GroupLiveEvent){return Boolean(event.managerOnly)||['MANAGER_ENTRY','CONSENSUS_REQUIRED','CONSENSUS_SELECTED','MANAGER_RESERVE','MANAGER_SYNTHESIS_REVIEW_REQUIRED'].includes(event.type)||event.type==='MEETING_UPDATE'&&Boolean(event.payload.membershipId&&event.payload.rubricId);}
@@ -112,6 +120,12 @@ export class GroupLiveHub{
 
   async fetch(request:Request):Promise<Response>{
     const url=new URL(request.url);
+    if(request.method==='POST'&&url.pathname==='/cell-priority/check'){
+      const body=await request.json() as Record<string,unknown>,cell=addressOf(body);
+      if(!cell||!body.actorId)return json({error:'INVALID_CELL_ADDRESS'},400);
+      const allowed=await this.serial(()=>this.priorities.allows(cell,String(body.actorId)));
+      return json({allowed},allowed?200:409);
+    }
     if(url.pathname==='/internal/engine-rehearsal'){
       if(request.headers.get('x-eco-rehearsal')!=='synthetic-v1')return json({error:'FORBIDDEN_REHEARSAL_HOST'},403);
       const [{createApiHandler},{InMemoryPlatformRepository}]=await Promise.all([import('./index.js'),import('../../../packages/repositories/src/index.js')]);
@@ -133,6 +147,7 @@ export class GroupLiveHub{
       try{server.send(JSON.stringify({type:'GROUP_LIVE_HELLO',latest,reset,streamGeneration:page.streamGeneration}));}catch{}
       for(const event of page.events)try{server.send(JSON.stringify({type:'GROUP_LIVE_EVENT',event}));}catch{}
       try{server.send(JSON.stringify({type:'GROUP_LIVE_REPLAY_END',scannedCursor:page.scannedCursor,hasMore:page.hasMore,streamGeneration:page.streamGeneration}));}catch{}
+      if(manager)await this.serial(async()=>{for(const row of await this.priorities.current())this.sendPriority(row,server);});
       for(const signal of await this.signals(Date.now()-12000,userId))try{server.send(JSON.stringify({type:'GROUP_LIVE_SIGNAL',event:signal}));}catch{}
       return this.state.upgradeWebSocket?.(client)??new Response(null,{status:101,webSocket:client} as ResponseInit&{webSocket:WebSocket});
     }
@@ -185,6 +200,12 @@ export class GroupLiveHub{
       const roles=attachment as {manager?:boolean},raw=parsed.payload as Record<string,unknown>|undefined;
       if(raw?.kind==='FINANCIAL_CELL'&&!roles.manager)throw Error('MANAGER_REQUIRED');
       if(parsed.type==='CLIENT_SIGNAL')await this.serial(async()=>{
+        const cell=raw&&addressOf(raw),type=String(parsed.eventType??'');
+        if(cell&&raw?.kind==='FINANCIAL_CELL'&&raw.priority===1&&roles.manager&&['CELL_FOCUS','TYPING','FINANCIAL_DRAFT_CLEAR'].includes(type)){
+          const result=await this.priorities.signal(cell,actorId,type);
+          if(result)this.sendPriority(result.row,result.denied?ws:undefined);
+          if(result?.denied&&type!=='FINANCIAL_DRAFT_CLEAR')return;
+        }
         await this.signal({type:String(parsed.eventType??''),actorId,payload:parsed.payload});
         if(roles.manager&&raw?.kind==='FINANCIAL_CELL'&&await this.work.context(safeWork(raw.meetingId))&&['TYPING','FINANCIAL_DRAFT','CELL_FOCUS'].includes(String(parsed.eventType))){
           const result=await this.work.activity({meetingId:safeWork(raw.meetingId),membershipId:safeWork(raw.membershipId),actorId,deviceId:safeWork(raw.deviceId),passageId:safeWork(raw.passageId)||undefined,meaningful:parsed.eventType!=='CELL_FOCUS'});

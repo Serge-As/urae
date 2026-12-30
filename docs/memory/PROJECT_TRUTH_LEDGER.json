@@ -1837,6 +1837,7 @@
         "docs/operations/WORKFLOWS_INDEX.md"
       ],
       "next": "Complete physical field acceptance protocol T01-T12 on real Android/iOS devices before promoting FIELD_ACCEPTED beyond NOT_ACCEPTED."
-    }
+    },
+    {"id":"eco-20261230-jalons-01","scope":"Group sessions, equity, continuity, commerce and operations","observedOn":"2026-12-30","status":"IN_PROGRESS","statement":"30 décembre 2026 — candidate de livraison partielle sur la base publique 47daaff. Lire JALONS.md. Contrôle du solde de clôture, priorité automatique en séance, contrat de tontine et rapprochement individuel, vocabulaire, continuité locale, offres numériques et indicateurs fondateur. Les chantiers restants ne sont pas qualifiés. Aucune migration ni activation de paiement. FIELD_ACCEPTED=NOT_ACCEPTED.","evidence":["JALONS.md","tests/eco-jalons-cash.test.mjs","tests/eco-jalons-live.test.mjs","tests/eco-jalons-equity.test.mjs","tests/eco-jalons-offers.test.mjs","tests/eco-jalons-founder.test.mjs"]}
   ]
 }

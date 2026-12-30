@@ -117,6 +117,9 @@ export function mountIdentityLiveUI({app,notify=()=>{},showError=console.error,c
           const msg=JSON.parse(String(e.data));
           if(msg.type==='GROUP_LIVE_HELLO'){if(msg.reset)lastSeq=0;configureProbe();return;}
           if(msg.type==='GROUP_LIVE_REPLAY_END'){eventQueue=eventQueue.then(async()=>{lastSeq=Math.max(lastSeq,Number(msg.scannedCursor??lastSeq));if(msg.hasMore)await catchUp();}).catch(showError);return;}
+          if(msg.type==='CELL_PRIORITY'&&msg.row&&activeGroup===app.activeGroup()&&activeActor===app.currentActor()){
+            window.dispatchEvent(new CustomEvent('eco:cell-priority',{detail:msg}));return;
+          }
           if(msg.type==='GROUP_LIVE_SIGNAL'&&msg.event){dispatchEphemeralSignal(msg.event);return;}
           if(msg.type==='GROUP_LIVE_EVENT'&&msg.event){
             eventQueue=eventQueue.then(async()=>{

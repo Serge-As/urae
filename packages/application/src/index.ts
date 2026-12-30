@@ -1,3 +1,4 @@
+import {readCalendar,verifyPot} from '../../completion/src/tontine-equity.js';
 import type {LaunchRubricPlan, GroupProjectLaunchProfile} from '../../contracts/src/index.js';
 import { PlatformKernel, type DeviceCapabilities } from '../../platform-kernel/src/index.js';
 import { InMemoryPlatformRepository } from '../../repositories/src/index.js';
@@ -1220,6 +1221,37 @@ export class ConnectedApplication {
     }catch{}
     return visible;
   }
+  async meetingOfflineCoverage(refresh=false){
+    const groupId=this.activeGroupId,actor=this.actorId,tenant=this.tenantId;
+    if(!groupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    const base='/api/v1/groups/'+encodeURIComponent(groupId);
+    const unchanged=()=>groupId===this.activeGroupId&&actor===this.actorId&&tenant===this.tenantId;
+    const same=()=>{if(!unchanged())throw Error('GROUP_CHANGED');};
+    if(!IndexedDbReadSnapshotAdapter.supported())throw Error('DURABLE_STORAGE_REQUIRED');
+    const canRead=refresh&&!this.isOffline()&&!this.outbox.list().some(x=>
+      !['CONFIRMED','CANCELLED'].includes(x.status)&&String((x.payload as any).groupId??'')===groupId);
+    const load=async(path:string)=>{
+      same();
+      if(canRead)await this.request(path,{cache:'no-store'}).catch(()=>null);
+      await this.flushSnapshotWrites();same();
+      return this.readSnapshots.get<any>(this.offlineReadKey(path)).catch(()=>undefined);
+    };
+    const me=await load(base+'/me');same();
+    if(!me?.body?.isManager)throw Error('FORBIDDEN_SCOPE');
+    const paths=[
+      ['Membres','/members'],['Séances','/meetings'],['Rubriques','/rubrics'],['Règles','/operating-policy'],
+      ['Journal de caisse','/ledger'],['Rapprochements','/cashbox/reconciliations'],['Prêts','/completion?kind=LOAN'],
+      ['Cycles','/completion?kind=TONTINE_CYCLE'],['Parts','/completion?kind=TONTINE_SHARE'],['Dossiers','/completion?'],
+      ['Dépenses des feuilles','/expenses?scope=SHEET']
+    ];
+    const rows=[];
+    for(const [label,suffix] of paths){
+      const snapshot=await load(base+suffix);same();
+      const available=Boolean(snapshot&&snapshot.body!=null&&(suffix!=='/ledger'||Array.isArray(snapshot.body.cashAccountIds)));
+      rows.push({label,available,at:snapshot?.lastSyncedAt??snapshot?.updatedAt??null});
+    }
+    return {groupId,canRead,rows};
+  }
   async groupOperatingPolicy(options:{snapshotOnly?:boolean}={}):Promise<GroupOperatingPolicy>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/operating-policy`,options.snapshotOnly?{snapshotOnly:true}:{});}
   async updateGroupOperatingPolicy(policy:GroupOperatingPolicy):Promise<Group>{
     if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');
@@ -1896,7 +1928,7 @@ export class ConnectedApplication {
       this.outbox.markConfirmedByKey(this.tenantId,this.actorId,operationKey);
       await this.persistOutbox();return result;
     }catch(error){
-      if(error instanceof Error&&['CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT'].includes(error.message)){this.outbox.markConflictByKey(this.tenantId,this.actorId,operationKey);await this.persistOutbox();throw error;}
+      if(error instanceof Error&&['CELL_PRIORITY_BUSY','CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT'].includes(error.message)){this.outbox.markConflictByKey(this.tenantId,this.actorId,operationKey);await this.persistOutbox();throw error;}
       if(error instanceof Error&&(error.message==='NETWORK_UNAVAILABLE'||/^HTTP_5\d\d$/.test(error.message))){
         await this.persistOutbox();
         return{status:'QUEUED_SYNC',queued:true,current,target:input.targetAmount,outbox:item};
@@ -2505,7 +2537,7 @@ export class ConnectedApplication {
   async transitionProgramHandover(planId:string,state:string,input:any={}):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/program-handovers/'+encodeURIComponent(planId)+'/transition',{method:'POST',body:JSON.stringify({state,...input})});}
   async economicProfile():Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/economic-profile');}
 
-  async createStockItem(input:{sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:'COMMERCIAL'|'POT_RESERVED'|'CONSIGNMENT'|'DEPOSIT_SALE';ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/stock',{method:'POST',body:JSON.stringify(input)});}
+  async createStockItem(input:{sellerDiscount?:number;sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:'COMMERCIAL'|'POT_RESERVED'|'CONSIGNMENT'|'DEPOSIT_SALE';ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/stock',{method:'POST',body:JSON.stringify(input)});}
   async marketSuppliers():Promise<any[]>{if(!this.activeGroupId)return[];const r=await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers') as any;return r.items??[];}
   async registerMarketSupplier(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers',{method:'POST',body:JSON.stringify(input)});}
   async marketProcurement():Promise<any>{if(!this.activeGroupId)return{procurements:[],credits:[],suppliers:[]};return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/procurements');}
@@ -2631,6 +2663,7 @@ export class ConnectedApplication {
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/completion/'+encodeURIComponent(id)+'/transition',{method:'POST',body:JSON.stringify({to,expectedVersion,patch,reason})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const current=(await this.listCompletion()).find(x=>x.id===id);if(!current)throw Error('COMPLETION_RECORD_NOT_FOUND');const kind=String(current.data.completionKind) as CompletionKind,spec=COMPLETION_WORKFLOWS[kind],state=String(current.data.completionState),version=Number(current.data.completionVersion??0);
     if(version!==expectedVersion)throw Error('COMPLETION_VERSION_CONFLICT');if(!(spec?.transitions[state]??[]).includes(to))throw Error('INVALID_COMPLETION_TRANSITION');
+    if(kind==='TONTINE_CYCLE'&&to==='COMPLETED')throw Error('TONTINE_SYNC_REQUIRED');
     const data={...current.data};for(const [key,value] of Object.entries(patch)){if(['completionKind','completionState','completionVersion'].includes(key))continue;data[key]=this.encodeCompletionValue(value);}data.completionState=to;data.completionVersion=version+1;if(reason)data.lastTransitionReason=reason.trim();
     const tags=[...current.tags.filter(x=>!x.startsWith('state:')),'state:'+to],next:CompletionRecord={...current,status:this.localCompletionStatus(to),tags,data,updatedAt:new Date().toISOString()};
     await this.saveLocalCompletion(next);await this.queueLocal('COMPLETION_TRANSITION_V1',{groupId:this.activeGroupId,id,to,expectedVersion,patch:structuredClone(patch),reason:reason??null},'completion-transition:'+id+':'+expectedVersion+':'+to);return next;
@@ -2673,9 +2706,11 @@ export class ConnectedApplication {
     const source=await this.transitionCompletion(exercise.id,'CARRIED_FORWARD',Number(exercise.data.completionVersion??0),{carriedForwardAt:new Date().toISOString(),nextExerciseLabel:nextLabel,nextExerciseOpeningCash:seed.openingCash,carryManifestId:seed.carryManifestId,successorExerciseId:next.id});
     return{source,next,seed};
   }
-  async createTontineCycle(input:{rubricId:string;name:string;rounds:number;potsPerRound:number;nominalPotAmount?:number}):Promise<CompletionRecord>{
+  async createTontineCycle(input:{rubricId:string;name:string;rounds:number;potsPerRound:number;nominalPotAmount?:number;equityUnit?:number;equityParts?:number;equityCalls?:number[]}):Promise<CompletionRecord>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!input.rubricId||!input.name.trim())throw Error('TONTINE_CYCLE_REQUIRED');if(!Number.isSafeInteger(input.rounds)||input.rounds<1||!Number.isSafeInteger(input.potsPerRound)||input.potsPerRound<1)throw Error('INVALID_TONTINE_CYCLE');
-    return this.createCompletion('TONTINE_CYCLE',{title:input.name,data:{rubricId:input.rubricId,rounds:input.rounds,potsPerRound:input.potsPerRound,currency:'XAF',nominalPotAmount:input.nominalPotAmount??null}});
+    const data={rubricId:input.rubricId,rounds:input.rounds,potsPerRound:input.potsPerRound,currency:'XAF',nominalPotAmount:input.nominalPotAmount??null,
+      ...(input.equityCalls?{equityUnit:input.equityUnit,equityParts:input.equityParts,equityCalls:JSON.stringify(input.equityCalls)}:{})};
+    readCalendar(data);return this.createCompletion('TONTINE_CYCLE',{title:input.name,data});
   }
   async addTontineShare(input:{cycleId:string;membershipId:string;label:string}):Promise<CompletionRecord>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');const cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===input.cycleId);if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
@@ -2696,6 +2731,9 @@ export class ConnectedApplication {
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');if(!Number.isSafeInteger(input.amount)||input.amount<=0)throw Error('INVALID_AMOUNT');const key=makeId('benefit');
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/tontine/shares/'+encodeURIComponent(shareId)+'/serve',{method:'POST',body:JSON.stringify({...input,currency:'XAF',idempotencyKey:key})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const share=(await this.listCompletion('TONTINE_SHARE')).find(x=>x.id===shareId);if(!share)throw Error('TONTINE_SHARE_NOT_FOUND');if(String(share.data.completionState)!=='SCHEDULED')throw Error('TONTINE_SHARE_NOT_SCHEDULED');if(Number(share.data.completionVersion??0)!==input.expectedVersion)throw Error('COMPLETION_VERSION_CONFLICT');
+    const cycle=(await this.listCompletion('TONTINE_CYCLE')).find(x=>x.id===share.data.cycleId);
+    if(!cycle)throw Error('TONTINE_CYCLE_NOT_FOUND');
+    verifyPot(cycle.data,input.amount,'XAF');
     const entry:any=await this.patchLocalCashMovement({amount:input.amount,direction:'out',kind:'tontine_benefit',sourceType:'tontine_share',sourceId:shareId,meetingId:input.meetingId,idempotencyKey:key,descriptionCode:'LEDGER_TONTINE_BENEFIT'});
     const data={...share.data,completionState:'SERVED',completionVersion:input.expectedVersion+1,benefitLedgerEntryId:entry.id,servedAt:new Date().toISOString()},next:CompletionRecord={...share,status:'DONE',tags:[...share.tags.filter(x=>!x.startsWith('state:')),'state:SERVED'],data,updatedAt:new Date().toISOString()};
     await this.saveLocalCompletion(next);await this.queueLocal('TONTINE_SERVE_V1',{groupId:this.activeGroupId,shareId,amount:input.amount,expectedVersion:input.expectedVersion,meetingId:input.meetingId??null,currency:'XAF',idempotencyKey:key},key);return{entry,share:next};
@@ -2818,6 +2856,7 @@ export class ConnectedApplication {
   kernelServices():readonly string[]{return KERNEL_SERVICE_IDS;}
   deviceCompatibility(capabilities:DeviceCapabilities){return{level:this.kernel.compatibility.classify(capabilities),capabilities:structuredClone(capabilities)};}
   safetyState(){return{realMoneyEnabled:false,manualCashLedgerEnabled:true,cloudAiBudgetEnabled:false,relayMediaEnabled:false};}
+  async founderOperations():Promise<any>{return this.request('/api/v1/founder/control/operations',{cache:'no-store'});}
   async founderControl():Promise<any>{return this.request('/api/v1/founder/control');}
   async createFounderContentTask(input:{key:string;title:string;status?:string;priority?:string;kind?:string;url?:string;note?:string}):Promise<any>{return this.request('/api/v1/founder/control/content',{method:'POST',body:JSON.stringify(input)});}
   async createFounderIncident(input:{key:string;title:string;priority?:string;source?:string;note?:string}):Promise<any>{return this.request('/api/v1/founder/control/incidents',{method:'POST',body:JSON.stringify(input)});}

@@ -1,3 +1,4 @@
+import {meetingCash,cashDetails} from './meeting-cash.js';
 import {markRubricHeader} from './smart-grid-view.js';
 import {hasManagerRole} from '../../../packages/contracts/src/index.js';
 import {contextLink}from'./context-link.js';
@@ -201,13 +202,17 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
       const receipts=(ledger.receipts??[]).filter(x=>x.meetingId===meeting.id),latest=cashboxes.filter(x=>x.meetingId===meeting.id).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
       const inflow=receipts.reduce((n,x)=>n+Number(x.netAmount??0),0),outflow=expenses.reduce((n,x)=>n+Number(x.amount??x.data?.amount??0),0);
       const fin=el('div',undefined,'metrics small');
-      const vals=latest?[
+      const report=meetingCash(meeting,ledger);
+      const vals=report?[
+        [report.opening,t('Solde initial','Opening cash')],[report.inflow,t('Recettes','Inflows')],
+        [report.outflow,t('Dépenses','Outflows')],[report.closing,t('Solde en caisse','Closing cash')]
+      ]:latest?[
         [latest.snapshot.openingCash,t('Solde début','Opening cash')],
         [latest.snapshot.cashIn,t('Recettes séance','Session inflows')],
         [latest.snapshot.cashOut,t('Dépenses séance','Session outflows')],
         [latest.snapshot.theoreticalClosing,t('Solde clôture','Closing cash')]
       ]:[[null,t('Solde début','Opening cash')],[inflow,t('Recettes Ledger','Ledger inflows')],[outflow,t('Dépenses enregistrées','Recorded outflows')],[null,t('Solde clôture','Closing cash')]];
-      for(const [n,l] of vals){const m=el('div',undefined,'metric');m.append(el('span',l),el('strong',n===null?t('À rapprocher','To reconcile'):money(n)));fin.append(m);}section.append(fin);
+      for(const [n,l] of vals){const m=el('div',undefined,'metric');m.append(el('span',l),el('strong',n===null?t('À rapprocher','To reconcile'):money(n)));fin.append(m);}if(report&&meeting.status==='closed')section.append(cashDetails(report,latest,{el,t,money},true));else section.append(fin);
 
       // Lazy collapsible panels so initial #sessions load avoids extra round-trips.
       const intelDetails=el('details',undefined,'panel session-lazy-details session-intelligence-details');
@@ -319,9 +324,10 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
     if(!me.isManager){section.append(el('p',t('Le Récap global de caisse est réservé aux responsables. Votre fiche individuelle reste accessible dans « Feuille de séance ».','The global cash recap is restricted to managers. Your individual sheet remains available under “Meeting sheet”.'),'hint'));return section;}
     const [ledger,cashboxes,expenses]=await Promise.all([app.ledger(),app.cashboxReconciliations().catch(()=>[]),app.expenses({meetingId:meeting.id}).catch(()=>[])]);
     const receipts=(ledger.receipts??[]).filter(x=>x.meetingId===meeting.id),latest=cashboxes.filter(x=>x.meetingId===meeting.id).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0],receiptIn=receipts.reduce((n,x)=>n+Number(x.netAmount??0),0),expenseOut=expenses.reduce((n,x)=>n+Number(x.amount??0),0);
+    const report=meetingCash(meeting,ledger);section.append(cashDetails(report,latest,{el,t,money},true));
     if(latest){for(const [l,n] of [[t('Solde début','Opening cash'),latest.snapshot.openingCash],[t('Recettes','Inflows'),latest.snapshot.cashIn],[t('Dépenses','Outflows'),latest.snapshot.cashOut],[t('Solde théorique','Theoretical closing'),latest.snapshot.theoreticalClosing],[t('Compté','Counted cash'),latest.snapshot.countedClosing],[t('Écart','Variance'),latest.snapshot.variance]])section.append(row(l,money(n)));section.append(row(t('Statut rapprochement','Reconciliation status'),latest.status));}
-    else{section.append(row(t('Solde début','Opening cash'),t('À rapprocher','To reconcile')),row(t('Recettes Ledger connues','Known Ledger inflows'),money(receiptIn)),row(t('Dépenses enregistrées','Recorded outflows'),money(expenseOut)),row(t('Solde clôture','Closing cash'),t('À rapprocher','To reconcile')));}
-    const form=el('form',undefined,'form-grid'),opening=document.createElement('input'),cashIn=document.createElement('input'),cashOut=document.createElement('input'),counted=document.createElement('input'),save=button(t('Rapprocher cette séance','Reconcile this session'),'primary');for(const i of [opening,cashIn,cashOut,counted]){i.type='number';i.min='0';i.step='1';i.inputMode='numeric';}opening.value=String(latest?.snapshot?.openingCash??0);cashIn.value=String(latest?.snapshot?.cashIn??receiptIn);cashOut.value=String(latest?.snapshot?.cashOut??expenseOut);counted.value=String(latest?.snapshot?.countedClosing??0);save.type='submit';form.append(label(t('Ouverture','Opening'),opening),label(t('Entrées','Inflows'),cashIn),label(t('Sorties','Outflows'),cashOut),label(t('Compté physiquement','Counted cash'),counted),save);form.onsubmit=e=>void(async()=>{e.preventDefault();try{save.disabled=true;await app.reconcileCashbox({openingCash:Number(opening.value),cashIn:Number(cashIn.value),cashOut:Number(cashOut.value),countedClosing:Number(counted.value),meetingId:meeting.id});notify(t('Rapprochement enregistré.','Reconciliation saved.'));await refresh();}catch(err){showError(err);}finally{save.disabled=false;}})();section.append(form);const go=button(t('Ouvrir Récap global','Open global recap'));go.onclick=()=>navigate('recap');section.append(go);return section;
+    else if(!report){section.append(row(t('Solde début','Opening cash'),t('À rapprocher','To reconcile')),row(t('Recettes Ledger connues','Known Ledger inflows'),money(receiptIn)),row(t('Dépenses enregistrées','Recorded outflows'),money(expenseOut)),row(t('Solde clôture','Closing cash'),t('À rapprocher','To reconcile')));}
+    const form=el('form',undefined,'form-grid'),opening=document.createElement('input'),cashIn=document.createElement('input'),cashOut=document.createElement('input'),counted=document.createElement('input'),save=button(t('Rapprocher cette séance','Reconcile this session'),'primary');for(const i of [opening,cashIn,cashOut,counted]){i.type='number';i.min='0';i.step='1';i.inputMode='numeric';}opening.value=String(latest?.snapshot?.openingCash??report?.opening??0);cashIn.value=String(latest?.snapshot?.cashIn??(report?report.inflow+Math.max(0,report.other):receiptIn));cashOut.value=String(latest?.snapshot?.cashOut??(report?report.outflow+Math.max(0,-report.other):expenseOut));counted.required=true;counted.value=String(latest?.snapshot?.countedClosing??'');save.type='submit';form.append(label(t('Ouverture','Opening'),opening),label(t('Entrées','Inflows'),cashIn),label(t('Sorties','Outflows'),cashOut),label(t('Compté physiquement','Counted cash'),counted),save);form.onsubmit=e=>void(async()=>{e.preventDefault();try{save.disabled=true;await app.reconcileCashbox({openingCash:Number(opening.value),cashIn:Number(cashIn.value),cashOut:Number(cashOut.value),countedClosing:Number(counted.value),meetingId:meeting.id});notify(t('Rapprochement enregistré.','Reconciliation saved.'));await refresh();}catch(err){showError(err);}finally{save.disabled=false;}})();section.append(form);const go=button(t('Ouvrir Récap global','Open global recap'));go.onclick=()=>navigate('recap');section.append(go);return section;
   };
 
   const renderDebts=async(c)=>{

@@ -89,7 +89,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-seances-inspecteur-20261205';
+const RELEASE_PWA_CACHE='eco-system-v15245-jalons-20261230';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();
@@ -243,6 +243,17 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const channelKey=ctx.tenantId+':'+groupId;
     return{stub:options.liveNamespace.get(options.liveNamespace.idFromName(channelKey)),channelKey};
   };
+  const assertCellPriority=async(groupId:string,cell:{meetingId?:unknown;membershipId?:unknown;rubricId?:unknown})=>{
+    if(!options.premiumLive||!options.liveNamespace||!cell.meetingId||!cell.membershipId||!cell.rubricId)return;
+    const {stub}=liveStubFor(groupId);
+    const response=await stub.fetch(new Request('https://group-live.internal/cell-priority/check',{method:'POST',
+      body:JSON.stringify({meetingId:cell.meetingId,membershipId:cell.membershipId,rubricId:cell.rubricId,actorId:ctx.actorId})}));
+    // A down Live channel must not suppress an otherwise valid versioned Ledger operation.
+    // In degraded mode the existing compare-and-swap and outbox reconciliation stay authoritative.
+    if(response.status>=500)return;
+    if(response.status===409)throw Error('CELL_PRIORITY_BUSY');
+    if(!response.ok)throw Error('CELL_PRIORITY_UNAVAILABLE');
+  };
   const publishLive=async(groupId:string,type:string,idempotencyKey:string,payload:Record<string,string|number|boolean|null>,targetUserId?:string)=>{
     if(!options.premiumLive||!options.liveNamespace)return;
     // Encoded review/notice IDs can exceed the hub's 200-character contract.
@@ -380,6 +391,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
   const applyFinancialCellTarget=async(input:{groupId:string;meetingId:string;membershipId:string;rubricId:string;targetAmount:number;expectedCurrentAmount?:number;expectedCellVersion?:number;reason:string;idempotencyKey:string;consensusId?:string;consensusVersion?:number;normalizedIntent?:{commandId:string;actorId:string;deviceId:string;deviceSequence:number;effectiveRecordedAtMs:number;clockQuality:'VERIFIED'}})=>{
     const group=await requireGroup(input.groupId,true),meeting=await repo.getMeeting(ctx.tenantId,input.groupId,input.meetingId);if(!meeting||meeting.status==='cancelled')throw Error('MEETING_NOT_FOUND');
     if(!Number.isSafeInteger(input.targetAmount)||input.targetAmount<0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
+    await assertCellPriority(input.groupId,input);
     const beforeAll=await ledger.receiptPositions(ctx.tenantId,input.groupId),beforeSituation=beforeAll.filter(x=>x.membershipId===input.membershipId).reduce((n,x)=>n+x.netAmount,0);
     const state=await financialCellState(input.groupId,input.meetingId,input.membershipId,input.rubricId);
     if(state.current===input.targetAmount){
@@ -2041,6 +2053,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const contributionRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/contributions\/cash$/);
     if(contributionRoute&&request.method==='POST'){
       const body=await readJson<Record<string,unknown>>(request);
+      await assertCellPriority(contributionRoute[1]!,body);
       const receipt=await ledger.recordCashContribution({tenantId:ctx.tenantId,groupId:contributionRoute[1]!,membershipId:String(body.membershipId??''),amount:finite(body.amount),currency:String(body.currency??'XAF'),meetingId:body.meetingId?String(body.meetingId):undefined,rubricId:body.rubricId?String(body.rubricId):undefined,lateReason:body.lateReason?String(body.lateReason):undefined,approverIds:strArray(body.approverIds),lateAuthorizationId:body.lateAuthorizationId?String(body.lateAuthorizationId):undefined,idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('idem'))});
       const entry=await repo.getLedgerEntry(ctx.tenantId,contributionRoute[1]!,receipt.ledgerEntryId);
       if(entry)await dispatchContributionProjection(contributionRoute[1]!,receipt,entry);
@@ -2212,6 +2225,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     }
     if(groupExpenseRoute&&request.method==='POST'){
       const groupId=groupExpenseRoute[1]!,body=await readJson<Record<string,unknown>>(request);
+      if(body.scope==='SHEET')await assertCellPriority(groupId,body);
       const expense=await new ExpenseService(repo,kernel,ledger).create(groupId,{amount:finite(body.amount),label:String(body.label??'Dépense'),scope:String(body.scope??'BACKOFFICE') as any,meetingId:body.meetingId?String(body.meetingId):undefined,membershipId:body.membershipId?String(body.membershipId):undefined,rubricId:body.rubricId?String(body.rubricId):undefined,note:body.note?String(body.note):undefined,idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('expense'))});
       if(expense.scope==='SHEET'&&expense.meetingId&&expense.membershipId&&expense.rubricId){
         const meeting=await repo.getMeeting(ctx.tenantId,groupId,expense.meetingId);
@@ -2238,12 +2252,13 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const ledgerRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger$/);
     if(ledgerRoute&&request.method==='GET'){
       const gid=ledgerRoute[1]!;
-      const [summary,entries,receipts]=await Promise.all([
+      const [summary,entries,receipts,accounts]=await Promise.all([
         ledger.summary(ctx.tenantId,gid),
         repo.listLedgerEntries(ctx.tenantId,gid),
-        ledger.receiptPositions(ctx.tenantId,gid)
+        ledger.receiptPositions(ctx.tenantId,gid),repo.listLedgerAccounts(ctx.tenantId,gid)
       ]);
-      return json({summary,entries,receipts,cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,gid)},200,cors);
+      const cashAccountIds=accounts.filter(a=>a.code==='CASH'&&a.currency==='XAF').map(a=>a.id);
+      return json({summary,entries,receipts,cashAccountIds,postedCount:summary.entryCount,postedCash:summary.cashBalance,cellRevisions:await repo.listFinancialCellRevisions(ctx.tenantId,gid)},200,cors);
     }
     const reverseRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/ledger\/([^/]+)\/reverse$/);
     if(reverseRoute&&request.method==='POST'){
@@ -2451,6 +2466,10 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     const commercialAffinities=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/concierge\/commercial-affinities$/);
     if(commercialAffinities&&request.method==='GET')return json(await conciergeLearning.commercialAffinities(commercialAffinities[1]!),200,cors);
 
+    if(request.method==='GET'&&url.pathname==='/api/v1/founder/control/operations'){
+      if(!options.founderControl||!(await isFounderTeamActor()))throw new Error('FOUNDER_TEAM_ONLY');
+      return json(await options.founderControl.operations(),200,cors);
+    }
     if(request.method==='GET'&&url.pathname==='/api/v1/founder/control'){
       if(!options.founderControl||!(await isFounderTeamActor()))throw new Error('FOUNDER_TEAM_ONLY');
       return json(await options.founderControl.snapshot(PRODUCT_MODULES.map(x=>({id:x.id,labelFr:x.labelFr,labelEn:x.labelEn,status:x.status,lot:x.lot,workspace:x.workspace}))),200,cors);
@@ -2916,7 +2935,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(stockListing&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.setStockListing(stockListing[1]!,stockListing[2]!,{published:Boolean(body.published),unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined}),200,cors);}
 
     const stockRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/stock$/);
-    if(stockRoute&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.createStock(stockRoute[1]!,{sku:String(body.sku??''),name:String(body.name??''),quantity:finite(body.quantity),unit:body.unit?String(body.unit):undefined,unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined,published:Boolean(body.published),ownership:body.ownership?String(body.ownership) as any:undefined,ownerRef:body.ownerRef?String(body.ownerRef):undefined,variant:body.variant?String(body.variant):undefined,availableAt:body.availableAt?String(body.availableAt):undefined,availableUntil:body.availableUntil?String(body.availableUntil):undefined,deliveryTerms:body.deliveryTerms?String(body.deliveryTerms):undefined,currency:body.currency?String(body.currency):undefined}),201,cors);}
+    if(stockRoute&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.createStock(stockRoute[1]!,{sellerDiscount:body.sellerDiscount===undefined?undefined:finite(body.sellerDiscount),sku:String(body.sku??''),name:String(body.name??''),quantity:finite(body.quantity),unit:body.unit?String(body.unit):undefined,unitPrice:body.unitPrice===undefined?undefined:finite(body.unitPrice),description:body.description?String(body.description):undefined,published:Boolean(body.published),ownership:body.ownership?String(body.ownership) as any:undefined,ownerRef:body.ownerRef?String(body.ownerRef):undefined,variant:body.variant?String(body.variant):undefined,availableAt:body.availableAt?String(body.availableAt):undefined,availableUntil:body.availableUntil?String(body.availableUntil):undefined,deliveryTerms:body.deliveryTerms?String(body.deliveryTerms):undefined,currency:body.currency?String(body.currency):undefined}),201,cors);}
     const stockAdjust=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/stock\/([^/]+)\/adjust$/);
     if(stockAdjust&&request.method==='POST'){const body=await readJson<Record<string,unknown>>(request);return json(await market.adjustStock(stockAdjust[1]!,stockAdjust[2]!,finite(body.delta),String(body.reason??'')),200,cors);}
     const quotesRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/market\/quotes$/);
@@ -3073,13 +3092,13 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       const body=await readJson<Record<string,unknown>>(request);
       const share=(await completion.list(serveShare[1]!,'TONTINE_SHARE')).find(x=>x.id===serveShare[2]!);
       if(!share)throw new Error('TONTINE_SHARE_NOT_FOUND');
-      if(String(share.data.completionState)!=='SCHEDULED')throw new Error('TONTINE_SHARE_NOT_SCHEDULED');
+      await completion.checkBenefit(serveShare[1]!,share,finite(body.amount),String(body.currency??'XAF'),finite(body.expectedVersion));
       const entry=await ledger.recordCashMovement({
         tenantId:ctx.tenantId,groupId:serveShare[1]!,amount:finite(body.amount),currency:String(body.currency??'XAF'),
         direction:'out',counterAccountCode:'MEMBER_FUNDS_LIABILITY',counterAccountType:'liability',
         descriptionCode:'LEDGER_TONTINE_BENEFIT',sourceType:'tontine_share',sourceId:share.id,
         meetingId:body.meetingId?String(body.meetingId):undefined,
-        idempotencyKey:String(body.idempotencyKey??request.headers.get('x-idempotency-key')??makeId('benefit')),kind:'tontine_benefit'
+        idempotencyKey:'tontine-pot:'+share.id,kind:'tontine_benefit'
       });
       return json({entry,share:await completion.markTontineShareServed(serveShare[1]!,share.id,entry.id,finite(body.expectedVersion))},201,cors);
     }
@@ -3342,6 +3361,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       }
       if(item.type==='CONTRIBUTION_CASH_RECORDED'){
         const p=item.payload;const groupId=String(p.groupId??'');
+        await assertCellPriority(groupId,p);
         const receipt=await ledger.recordCashContribution({tenantId:ctx.tenantId,groupId,membershipId:String(p.membershipId??''),amount:finite(p.amount),currency:String(p.currency??'XAF'),meetingId:p.meetingId?String(p.meetingId):undefined,rubricId:p.rubricId?String(p.rubricId):undefined,lateReason:p.lateReason?String(p.lateReason):undefined,approverIds:strArray(p.approverIds),lateAuthorizationId:p.lateAuthorizationId?String(p.lateAuthorizationId):undefined,idempotencyKey:item.idempotencyKey});
         const entry=await repo.getLedgerEntry(ctx.tenantId,groupId,receipt.ledgerEntryId);
         if(entry)await dispatchContributionProjection(groupId,receipt,entry);
@@ -3351,6 +3371,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       if(item.type==='FINANCIAL_SHEET_ENTRY_V1'){
         const p=item.payload,groupId=String(p.groupId??''),membershipId=String(p.membershipId??''),meetingId=String(p.meetingId??''),rubricId=String(p.rubricId??''),amount=finite(p.amount),nature=String(p.nature??'');
         await requireGroup(groupId,true);
+        await assertCellPriority(groupId,{membershipId,meetingId,rubricId});
         const membership=await repo.getMembership(ctx.tenantId,groupId,membershipId),meeting=await repo.getMeeting(ctx.tenantId,groupId,meetingId),rubric=await repo.getRubricDefinition(ctx.tenantId,groupId,rubricId);
         if(!membership)throw Error('MEMBERSHIP_NOT_FOUND');if(!meeting||meeting.status==='cancelled')throw Error('MEETING_NOT_FOUND');if(!rubric)throw Error('RUBRIC_NOT_FOUND');
         if(!Number.isSafeInteger(amount)||amount<=0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
@@ -3507,11 +3528,12 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
         await markApplied();return json({accepted:true,stored:true,record},200,cors);
       }
       if(item.type==='TONTINE_SERVE_V1'){
-        const p=item.payload,groupId=String(p.groupId??''),shareId=String(p.shareId??''),key=String(p.idempotencyKey??item.idempotencyKey),amount=finite(p.amount);await requireGroup(groupId,true);
+        const p=item.payload,groupId=String(p.groupId??''),shareId=String(p.shareId??''),key='tontine-pot:'+shareId,amount=finite(p.amount);await requireGroup(groupId,true);
         let share=(await completion.list(groupId,'TONTINE_SHARE')).find(x=>x.id===shareId);if(!share)throw Error('TONTINE_SHARE_NOT_FOUND');
-        let entry=await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,key);
+        let entry=await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,key)??await repo.findLedgerEntryByIdempotency(ctx.tenantId,groupId,String(p.idempotencyKey??item.idempotencyKey));
+        if(entry&&(entry.sourceId!==share.id||entry.sourceType!=='tontine_share'||entry.currency!==String(p.currency??'XAF')||entry.lines.reduce((n,l)=>n+l.credit,0)!==amount))throw Error('IDEMPOTENCY_CONFLICT');
         if(!entry){
-          if(String(share.data.completionState)!=='SCHEDULED'&&String(share.data.completionState)!=='SERVED')throw Error('TONTINE_SHARE_NOT_SCHEDULED');
+          await completion.checkBenefit(groupId,share,amount,String(p.currency??'XAF'),finite(p.expectedVersion));
           entry=await ledger.recordCashMovement({tenantId:ctx.tenantId,groupId,amount,currency:String(p.currency??'XAF'),direction:'out',counterAccountCode:'MEMBER_FUNDS_LIABILITY',counterAccountType:'liability',descriptionCode:'LEDGER_TONTINE_BENEFIT',sourceType:'tontine_share',sourceId:share.id,meetingId:p.meetingId?String(p.meetingId):undefined,idempotencyKey:key,kind:'tontine_benefit'});
         }
         if(String(share.data.completionState)!=='SERVED')share=await completion.markTontineShareServed(groupId,share.id,entry.id,finite(p.expectedVersion));

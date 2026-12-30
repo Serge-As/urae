@@ -1,3 +1,5 @@
+import {LedgerService} from '../../domain/src/index.js';
+import {readCalendar,verifyPot,reconcileParticipants} from './tontine-equity.js';
 import type {
   Currency, Id, LedgerEntry, Membership, Obligation, WorkspaceRecord, WorkspaceStatus
 } from '../../contracts/src/index.js';
@@ -396,7 +398,17 @@ export class CompletionSuiteService {
     const ctx=this.kernel.context.get();
     const title=requiredText('title',input.title);
     const data:CompletionData={completionKind:kind,completionState:spec.initial,completionVersion:1};
-    for(const [key,value] of Object.entries(input.data??{}))data[key]=encodeValue(value);
+    for(const [key,value] of Object.entries(input.data??{})){
+      if(['completionKind','completionState','completionVersion','settlementMeetings'].includes(key))continue;
+      data[key]=encodeValue(value);
+    }
+    if(kind==='TONTINE_SHARE'){
+      const cycle=await this.getRecord(groupId,requiredText('cycleId',data.cycleId),true);
+      if(cycle.data.completionKind!=='TONTINE_CYCLE'||['COMPLETED','CANCELLED'].includes(String(cycle.data.completionState)))throw Error('TONTINE_CYCLE_CLOSED');
+      const member=await this.repo.getMembership(ctx.tenantId,groupId,String(data.membershipId));
+      if(member?.status!=='active')throw Error('MEMBERSHIP_NOT_FOUND');
+      if(cycle.data.equityParts!=null&&(await this.list(groupId,kind)).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED').length>=Number(cycle.data.equityParts))throw Error('TONTINE_PARTS_FULL');
+    }
     if(kind==='LOAN'&&data.borrowerMembershipId&&data.rubricId){
       const rubric=await this.repo.getRubricDefinition(ctx.tenantId,groupId,String(data.rubricId)),block=Boolean(rubric?.policies?.loan?.overdue?.blockNewLoanUntilSettled);
       if(block){
@@ -433,6 +445,21 @@ export class CompletionSuiteService {
     }
     data.completionState=to;data.completionVersion=version+1;
     if(input.reason)data.lastTransitionReason=input.reason.trim();
+    if(kind==='TONTINE_CYCLE'){
+      for(const k of ['rubricId','rounds','potsPerRound','currency','equityCalls','equityParts','equityUnit','nominalPotAmount']){
+        if(data[k]!==current.data[k])throw Error('TONTINE_CONTRACT_IMMUTABLE');
+      }
+      if(to==='COMPLETED')await this.reconcileCycle(groupId,current,decodeJson(data.settlementMeetings,null));
+      else if(data.settlementMeetings!=null)throw Error('TONTINE_SETTLEMENT_NOT_ALLOWED');
+    }
+    if(kind==='TONTINE_SHARE'){
+      if(current.data.membershipId!==data.membershipId||current.data.cycleId!==data.cycleId)throw Error('TONTINE_CONTRACT_IMMUTABLE');
+      if(to==='SERVED'){
+        const entry=await this.repo.getLedgerEntry(this.kernel.context.get().tenantId,groupId,String(data.benefitLedgerEntryId));
+        if(!entry||entry.sourceType!=='tontine_share'||entry.sourceId!==id||entry.descriptionCode!=='LEDGER_TONTINE_BENEFIT'||current.data.scheduledRound!==data.scheduledRound)throw Error('TONTINE_BENEFIT_LEDGER_PROOF_INVALID');
+        await this.checkBenefit(groupId,current,entry.lines.reduce((sum,l)=>sum+l.credit,0),entry.currency,version);
+      }
+    }
     this.validate(kind,to,data);
     const tags=current.tags.filter(x=>!x.startsWith('state:'));tags.push('state:'+to);
     const next:CompletionRecord={...current,status:workspaceStatus(to),tags,data,updatedAt:now()};
@@ -450,6 +477,48 @@ export class CompletionSuiteService {
         evidenceReference:requiredText('evidenceReference',input.evidenceReference),
         claimedMembershipId:input.claimedMembershipId??null}
     });
+  }
+
+  async checkBenefit(groupId:Id,share:CompletionRecord,amount:number,currency:string,version:number){
+    await this.membership(groupId,true);
+    if(share.groupId!==groupId||share.data.completionKind!=='TONTINE_SHARE'||share.data.completionState!=='SCHEDULED')throw Error('TONTINE_SHARE_NOT_SCHEDULED');
+    if(share.data.completionVersion!==version)throw Error('COMPLETION_VERSION_CONFLICT');
+    const cycle=await this.getRecord(groupId,String(share.data.cycleId),true);
+    if(cycle.data.completionKind!=='TONTINE_CYCLE'||['COMPLETED','CANCELLED'].includes(String(cycle.data.completionState)))throw Error('TONTINE_CYCLE_CLOSED');
+    verifyPot(cycle.data,amount,currency);
+    const planned=readCalendar(cycle.data);
+    if(planned){
+      const shares=(await this.list(groupId,'TONTINE_SHARE')).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
+      if(shares.length!==Number(cycle.data.equityParts))throw Error('TONTINE_PARTS_INCOMPLETE');
+      const round=Number(share.data.scheduledRound);
+      const funded=planned.schedule.slice(0,round).reduce((n,x)=>n+x.pots,0);
+      if(!Number.isSafeInteger(round)||round<1||round>planned.schedule.length||
+        shares.filter(s=>Number(s.data.scheduledRound)>0&&Number(s.data.scheduledRound)<=round).length>funded)throw Error('TONTINE_ROUND_UNFUNDED');
+    }
+  }
+
+  private async reconcileCycle(groupId:Id,cycle:CompletionRecord,ids:unknown){
+    const {tenantId}=this.kernel.context.get();
+    if(!Array.isArray(ids)||ids.length!==cycle.data.rounds||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id))throw Error('TONTINE_MEETINGS_REQUIRED');
+    const selected=new Set(ids);
+    const meetings=await this.repo.listMeetings(tenantId,groupId);
+    if(meetings.filter(m=>selected.has(m.id)&&m.status==='closed').length!==ids.length)throw Error('TONTINE_MEETINGS_NOT_CLOSED');
+    for(const other of await this.list(groupId,'TONTINE_CYCLE')){
+      if(other.id!==cycle.id&&other.data.rubricId===cycle.data.rubricId&&decodeJson<string[]>(other.data.settlementMeetings,[]).some(id=>selected.has(id)))throw Error('TONTINE_MEETING_ALREADY_USED');
+    }
+    const shares=(await this.list(groupId,'TONTINE_SHARE')).filter(s=>s.data.cycleId===cycle.id&&s.data.completionState!=='CANCELLED');
+    if(!shares.length||shares.some(s=>s.data.completionState!=='SERVED')||(cycle.data.equityParts!=null&&Number(cycle.data.equityParts)!==shares.length))throw Error('TONTINE_PARTS_INCOMPLETE');
+    const entries=await this.repo.listLedgerEntries(tenantId,groupId);
+    const paid=shares.map(s=>{
+      const e=entries.find(x=>x.id===s.data.benefitLedgerEntryId);
+      if(!e||e.sourceId!==s.id||e.sourceType!=='tontine_share'||e.descriptionCode!=='LEDGER_TONTINE_BENEFIT'||entries.some(x=>x.reversalOfEntryId===e.id))throw Error('TONTINE_BENEFIT_LEDGER_PROOF_INVALID');
+      const amount=e.lines.reduce((n,x)=>n+x.credit,0);verifyPot(cycle.data,amount,e.currency);
+      return {membershipId:String(s.data.membershipId),amount};
+    });
+    const receipts=(await new LedgerService(this.repo,this.kernel).receiptPositions(tenantId,groupId))
+      .filter(r=>r.rubricId===cycle.data.rubricId&&selected.has(r.meetingId)&&r.amount.currency===cycle.data.currency);
+    const result=reconcileParticipants(shares.map(s=>String(s.data.membershipId)),Number(cycle.data.nominalPotAmount),receipts,paid);
+    if(!result.balanced)throw Error('TONTINE_MEMBER_IMBALANCE');
   }
 
   async createTontineCycle(groupId:Id,input:{
@@ -590,6 +659,7 @@ export class CompletionSuiteService {
     }
     if(kind==='TONTINE_CYCLE'){
       finiteInt('rounds',Number(data.rounds),1);finiteInt('potsPerRound',Number(data.potsPerRound),1);
+      readCalendar(data);
     }
     if(kind==='TONTINE_SHARE'&&state==='SERVED')requiredText('benefitLedgerEntryId',data.benefitLedgerEntryId);
     if(kind==='LOAN'&&['DISBURSED','REPAYING','CLOSED'].includes(state)){
