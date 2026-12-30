@@ -60,3 +60,5 @@ Publication corrective • Les scénarios de partage par fichier, refus, accord 
 J05 • Deux chemins ouvrent le même accueil. Lorsque les empreintes compilées concordent, une seule requête remplit les deux clés vérifiées. Contrôler une coupure, une entrée altérée et la reconstruction sans nouveau téléchargement des ressources saines.
 
 Installation • Distinguer les chemins à servir de la liste APP_SHELL des téléchargements, par lots de six. Les routes d’accueil sont comptées toutes les deux dans le reçu de disponibilité. Rejouer le test audit-p0-pwa-release-atomic avec les tests de coupure.
+
+J12 • Les machines de test retéléchargeaient Chromium et WebKit alors que l’image de livraison contient la version exacte. Employer la même image pour les navigateurs des deux qualifications. Conserver toutes les suites et ajouter les deux fichiers de parcours des jalons sur bases isolées. Aucun changement de permissions.

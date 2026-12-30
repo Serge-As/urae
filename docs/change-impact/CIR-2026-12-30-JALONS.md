@@ -20,3 +20,5 @@ Correction du 31 décembre. L’essai de réouverture sans réseau a détecté u
 Installation sur réseau lent. Conserver les deux clés de navigation, les comparer aux empreintes du manifeste et ne mutualiser les réponses que si le contenu est identique. Conserver les limites de requêtes, le rejet des contenus corrompus et le cache précédent.
 
 Le reçu de disponibilité énumère les chemins installés. Le traitement par six porte sur les téléchargements distincts.
+
+Infrastructure de test en lecture seule. Reprise de l’image de production pour les essais de navigateur sur PR, contrôle de la version des exécutables et ajout de la préparation des contributions et des annonces en bases éphémères. Aucun changement des fichiers servis, des autorisations ou des critères de réussite des contrôles existants.

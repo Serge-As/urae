@@ -21,3 +21,5 @@ Le 31 décembre, l’arbre de la PR 102 a passé les deux contrôles de branche.
 Le module de simulation a révélé un téléchargement de trop après coupure. Éliminer la requête dupliquée pour la page d’accueil quand les deux ressources sont identiques. Le seuil du test de reprise reste inchangé.
 
 Rejouer aussi la preuve structurelle des lots de six sur le service worker. Le correctif conserve la boucle APP_SHELL et les deux clés de navigation.
+
+Le téléchargement des navigateurs de la PR s’est bloqué sur la machine de qualification. Réutiliser la même image Playwright que pour la livraison et vérifier explicitement les exécutables. Les suites sur PR comprennent désormais le scénario à deux gestionnaires et les échanges entre deux groupes, sans modifier les suites d’origine.
