@@ -213,9 +213,13 @@ self.addEventListener('install', event => {
     const hasManifestHistory = Object.keys(manifestEntries).length > 0;
     for (let offset=0; offset<APP_SHELL.length; offset+=6) {
       const batch = APP_SHELL.slice(offset, offset + 6);
-      const fetched=await Promise.allSettled(batch.map(async path=>{
-        if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return null;
-        return [path, await fetchReleaseAsset(path)];
+      const fetched=await Promise.all(batch.map(async path=>{
+        try {
+          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return {status:'cached'};
+          return {status:'fulfilled',value:[path, await fetchReleaseAsset(path)]};
+        } catch(reason) {
+          return {status:'rejected',reason};
+        }
       }));
       // Keep successful peers from a partially interrupted batch, never mix corrupt assets.
       const failures=fetched.filter(x=>x.status==='rejected');

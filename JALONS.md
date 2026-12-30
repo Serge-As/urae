@@ -44,3 +44,5 @@ J04 et J05 — navigation de la fiche sous contrôle de la synthèse existante, 
 Build et 146 contrôles ciblés après correction terminés. Suite contrôles complets et livraison. Référence de cache eco-system-v15245-jalons-20261230. Pour la reprise voir aussi ../REPRISE-ECO.md.
 
 Point enregistré sur GitHub, branche release/eco-jalons-20261230, f0462d92. 146/146 tests ciblés et gouvernance OK. Premier passage complet 1159/1163. Corrections des traductions, du libellé de pot, du comparatif de collecte, de la reprise d’un lot de cache interrompu. Refaire les contrôles sur le nouveau contenu.
+
+PR 102 • Les 32 essais relancés passent, puis la suite révèle une exigence de parallélisme sur le cache. Rétablissement du lot de six avec traitement individuel des erreurs. Les six essais de reprise et d’atomicité passent conjointement. La validation Chromium sur la feuille et la reprise après F5 était positive. Contrôler la dernière tête avant livraison.
