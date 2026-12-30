@@ -90,6 +90,9 @@ test('resumable SW install skips already-verified assets after transient interru
   assert.equal(h1.stores.has(currentCache), true, 'partial verified assets stay for resume');
   assert.equal(h1.stores.get(currentCache).has('/__eco_release_ready__'), false, 'incomplete cache must never mark RELEASE_READY');
 
+  assert.equal(h1.fetchedPaths.filter(p=>p==='/'||p==='/index.html').length,1,'one download for identical home content');
+  for(const p of ['/','/index.html'])assert.ok(h1.stores.get(currentCache).has(p),'both home aliases preserved');
+
   // Resume using the preserved candidate cache: first batch must not be re-fetched!
   const h2 = buildCacheHarness({ initialStores: h1.stores });
   const listeners2 = runSw(swSource, h2);
@@ -99,6 +102,15 @@ test('resumable SW install skips already-verified assets after transient interru
   assert.ok(h2.fetchedPaths.length > 0 && h2.fetchedPaths.length < h1.fetchedPaths.length + 170);
   assert.equal(h2.fetchedPaths.includes('/index.html'), false, 'already-verified asset skipped on resume');
   assert.equal(h2.stores.get(currentCache).has('/__eco_release_ready__'), true);
+
+  // A corrupt second key must be repaired, not hidden by an intact root.
+  const repair=buildCacheHarness({initialStores:h2.stores});
+  repair.stores.get(currentCache).set('/index.html',new Response('wrong home bytes'));
+  let installing;
+  runSw(swSource,repair).get('install')({waitUntil:p=>{installing=p;}});
+  await installing;
+  assert.deepEqual(repair.fetchedPaths,['/']);
+  assert.equal(await repair.stores.get(currentCache).get('/index.html').clone().text(),await readFile('.build/index.html','utf8'));
 
   // Fatal hash mismatch rolls back candidate completely
   const builtMain = await readFile('.build/src/main.js');

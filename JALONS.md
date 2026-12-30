@@ -54,3 +54,11 @@ J01 et J02 • Le compte rendu de caisse explique la variation de la séance et 
 J01 / J05 • 1 170 tests réussis après correction, complétés de quatre tests sur les répartitions et les mouvements de prêts. Contrôle de prise en compte des seuls décaissements prouvés et du solde de dette. Une seule ventilation des cinq enveloppes. En cas de divergence avec le journal, rapprocher avant distribution. Les versions 0de0659 et antérieures ne doivent pas être livrées, poursuivre avec la dernière tête de la PR 102.
 
 Publication corrective • Les scénarios de partage par fichier, refus, accord et réception locale passent avec les six tests Chromium. Mise à jour de ws vers 8.23.4 à la suite du contrôle distant. Relire les contrôles sur la nouvelle tête de la PR 102.
+
+31 décembre • Après la PR 102, le contrôle de réouverture Canopée a décelé une couleur globale modifiée. La livraison dade627 ne doit pas être rejouée. Suite sur release/eco-jalons-20261230-r2. État et Répartir dans les deux feuilles, montant supplémentaire, habitudes ou priorités proposées, reste et aperçu avant/après. Les dettes inconnues ne valent pas zéro. Les brouillons sont révisables et nécessitent le contrôle individuel. Vérifier tests/eco-jalons-envelope.test.mjs et tests/browser/eco-jalons-envelope.spec.mjs puis les contrôles existants. La date limite reste une décision du groupe.
+
+J05 • Deux chemins ouvrent le même accueil. Lorsque les empreintes compilées concordent, une seule requête remplit les deux clés vérifiées. Contrôler une coupure, une entrée altérée et la reconstruction sans nouveau téléchargement des ressources saines.
+
+Installation • Distinguer les chemins à servir de la liste APP_SHELL des téléchargements, par lots de six. Les routes d’accueil sont comptées toutes les deux dans le reçu de disponibilité. Rejouer le test audit-p0-pwa-release-atomic avec les tests de coupure.
+
+J12 • Les machines de test retéléchargeaient Chromium et WebKit alors que l’image de livraison contient la version exacte. Employer la même image pour les navigateurs des deux qualifications. Conserver toutes les suites et ajouter les deux fichiers de parcours des jalons sur bases isolées. Aucun changement de permissions.

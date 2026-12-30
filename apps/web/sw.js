@@ -98,8 +98,14 @@ const OPTIONAL_SHELL = [
 // The source worker keeps its original declarations for review and audit.
 const GENERATED_IMPORT_CLOSURE = [];
 const GENERATED_ASSET_HASHES = {};
-const APP_SHELL = [...ESSENTIAL_SHELL, ...OPTIONAL_SHELL, ...GENERATED_IMPORT_CLOSURE];
-const SHELL_PATHS = new Set(APP_SHELL.map(path=>new URL(path,self.location.origin).pathname));
+// The Worker serves the same document at / and /index.html. Avoid a second
+// large download only when both compiled digests exist and are identical.
+// Keep both cache keys and verify both again after an interrupted install.
+const homeDigest=GENERATED_ASSET_HASHES['/'];
+const sameHome=Boolean(self.crypto?.subtle && homeDigest && GENERATED_ASSET_HASHES['/index.html']===homeDigest);
+const SHELL_ROUTES = [...ESSENTIAL_SHELL, ...OPTIONAL_SHELL, ...GENERATED_IMPORT_CLOSURE];
+const APP_SHELL = sameHome ? SHELL_ROUTES.filter(path=>path!=='/index.html') : SHELL_ROUTES;
+const SHELL_PATHS = new Set(SHELL_ROUTES.map(path=>new URL(path,self.location.origin).pathname));
 
 const computeSha256Hex = async bytes => {
   if (!self.crypto?.subtle) return '';
@@ -215,7 +221,8 @@ self.addEventListener('install', event => {
       const batch = APP_SHELL.slice(offset, offset + 6);
       const fetched=await Promise.all(batch.map(async path=>{
         try {
-          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries)) return {status:'cached'};
+          if (hasManifestHistory && await verifiedCachedAsset(cache, path, manifestEntries) &&
+              (!sameHome || path!=='/' || await verifiedCachedAsset(cache,'/index.html',manifestEntries))) return {status:'cached'};
           return {status:'fulfilled',value:[path, await fetchReleaseAsset(path)]};
         } catch(reason) {
           return {status:'rejected',reason};
@@ -226,6 +233,11 @@ self.addEventListener('install', event => {
       const fatal=failures.find(x=>/^RELEASE_ASSET_(?:INTEGRITY|MIME|REDIRECT|MISSING):/.test(String(x.reason?.message??x.reason)));
       if(fatal)throw fatal.reason;
       const toStore=fetched.filter(x=>x.status==='fulfilled'&&x.value).map(x=>x.value);
+      const home=sameHome&&toStore.find(([path])=>path==='/');
+      if(home){
+        if(home[1].hash!==homeDigest)throw Error('RELEASE_ASSET_INTEGRITY:/');
+        toStore.push(['/index.html',{hash:homeDigest,response:home[1].response.clone()}]);
+      }
       if (toStore.length) {
         await Promise.all(toStore.map(([path, downloaded]) => safeCachePut(cache, path, downloaded.response)));
         for (const [path, downloaded] of toStore) {
@@ -240,13 +252,13 @@ self.addEventListener('install', event => {
     }
     // Written strictly last: activation is forbidden for a partial shell.
     try {
-      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:APP_SHELL.length}), {
+      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:SHELL_ROUTES.length}), {
         headers:{'content-type':'application/json; charset=utf-8'}
       }));
     } catch (readyErr) {
       if (!isQuotaExceededError(readyErr)) throw readyErr;
       await pruneObsoleteCachesForQuota();
-      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:APP_SHELL.length}), {
+      await cache.put(RELEASE_READY, new Response(JSON.stringify({cache:CACHE,installedAt:new Date().toISOString(),assets:SHELL_ROUTES.length}), {
         headers:{'content-type':'application/json; charset=utf-8'}
       }));
     }

@@ -1629,7 +1629,7 @@ body.eco-canopee .group-home-priorities .group-home-priority.is-critical{border-
 @media(max-width:560px){.eco-tab-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.eco-tab-row button{white-space:normal;height:auto;padding:.5rem;overflow-wrap:anywhere}}
 
 /* Shell. Keep the financial matrix sizing, hidden states and touch navigation independent. */
-body.eco-canopee{--bg:#f3f6f4;--ink:#142e28;--muted:#4c665e;--line:#d9e3dc;--brand:#08624c;--brand-soft:#e3f4ec;font-family:Inter,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body.eco-canopee{--ink:#142e28;--muted:#4c665e;--line:#d9e3dc;--brand:#08624c;--brand-soft:#e3f4ec;font-family:Inter,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 body.eco-canopee .auth-screen{background:radial-gradient(ellipse at 12% 20%,#e6f4ed 0,transparent 52%),#f4f6f2;gap:clamp(24px,5vw,84px);padding:clamp(24px,4vw,72px)}
 body.eco-canopee .auth-brand{position:relative;isolation:isolate;overflow:hidden;border-radius:28px;background:linear-gradient(140deg,#083c33,#0e5b48 68%,#146e58);color:#fff;padding:clamp(30px,5vw,72px);width:100%;box-shadow:0 16px 48px #14382f15}
 body.eco-canopee .auth-brand::after,body.eco-canopee .auth-brand::before{content:"";position:absolute;z-index:-1;width:85%;aspect-ratio:1;border-radius:50%;right:-29%;bottom:-48%;border:1px solid #ebce8177;box-shadow:0 0 0 22px #ffffff08,0 0 0 44px #ffffff08,0 0 0 66px #ffffff06;pointer-events:none}
@@ -1692,3 +1692,26 @@ body.eco-canopee .eco-welcome-options [aria-pressed=true]{background:#e2faed;col
 #ecoGlobalForum .actions [aria-pressed=true]{background:#075a46;color:white}
 #ecoGlobalForum article{overflow-wrap:anywhere}
 #ecoGlobalForum article small{display:block;margin-top:.35rem}
+
+/* Per-member preparation uses the canonical cells in both sheets. */
+body.eco-canopee .eco-envelope-triggers{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;max-width:100%}
+body.eco-canopee .eco-envelope-triggers button.secondary{min-width:0;min-height:26px;line-height:1.2;padding:4px 7px;font-size:.73rem;background:#e3f4ec;border:1px solid #c2ded0;color:#10513e;border-radius:18px;font-weight:650;white-space:normal}
+body.eco-canopee .eco-envelope-triggers button[data-envelope=amount]{background:#0d5845;color:white;border-color:#0d5845}
+#ecoMemberEnvelope{margin:auto;box-sizing:border-box;width:min(94vw,34rem);max-height:88vh;max-height:88dvh;overflow:auto;border:1px solid #d7e5dc;padding:16px 18px 0;background:white;color:#183f32;border-radius:20px;box-shadow:0 14px 58px #12281f38;overscroll-behavior:contain}
+#ecoMemberEnvelope::backdrop{background:#102e2777}
+#ecoMemberEnvelope header,#ecoMemberEnvelope footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:white}
+#ecoMemberEnvelope header{position:sticky;top:-16px;padding:8px 0;z-index:1}
+#ecoMemberEnvelope h2{font-size:1.2rem;margin:0;flex:1 1 60%;overflow-wrap:anywhere}
+#ecoMemberEnvelope .eco-envelope-position{padding:12px 14px;background:#edf7f1;border-radius:14px;margin:10px 0 14px}
+#ecoMemberEnvelope p{font-size:.9rem;line-height:1.4;margin:.42rem 0}
+#ecoMemberEnvelope input{display:block;margin:4px 0;font:600 1rem system-ui;min-width:0;min-height:42px;width:100%;box-sizing:border-box;color:#12372f;background:white;border:1px solid #b0c6bd;border-radius:10px;padding:8px}
+#ecoMemberEnvelope .actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+#ecoMemberEnvelope .actions button{min-height:40px;padding:7px 10px;font-size:.86rem}
+#ecoMemberEnvelope .eco-envelope-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,34%);gap:10px;align-items:center;border-top:1px solid #dbe7e1;padding:10px 0;overflow-wrap:anywhere;font-size:.95rem}
+#ecoMemberEnvelope small{display:block;color:#445f53;font-weight:450;line-height:1.45}
+#ecoMemberEnvelope .eco-envelope-line input{text-align:right;font-variant-numeric:tabular-nums}
+#ecoMemberEnvelope input[aria-invalid=true]{border-color:#a92c25}
+#ecoMemberEnvelope input:disabled{background:#f2f5f3;color:#6b8079}
+#ecoMemberEnvelope footer{position:sticky;bottom:0;padding:12px 0;border-top:1px solid #c5dbce}
+#ecoMemberEnvelope output{font-size:.92rem;font-weight:600;flex:1 0 100%}
+#ecoMemberEnvelope footer button{width:100%;min-height:44px}
