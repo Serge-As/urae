@@ -19,3 +19,5 @@ L’audit distant de la tête 17851fd2 a signalé GHSA-rx28-c24h-x234. Une seule
 Le 31 décembre, l’arbre de la PR 102 a passé les deux contrôles de branche. La livraison a été arrêtée avant l’accès en écriture à la production. Le premier passage WebKit sur deux gestionnaires a échoué puis réussi tant localement que sur le second passage. Le second échec est reproductible sur le fond Canopée. Retirer uniquement la surcharge. Conserver tous les contrôles. Le passage suivant couvre aussi la préparation de contributions sur les deux feuilles.
 
 Le module de simulation a révélé un téléchargement de trop après coupure. Éliminer la requête dupliquée pour la page d’accueil quand les deux ressources sont identiques. Le seuil du test de reprise reste inchangé.
+
+Rejouer aussi la preuve structurelle des lots de six sur le service worker. Le correctif conserve la boucle APP_SHELL et les deux clés de navigation.
