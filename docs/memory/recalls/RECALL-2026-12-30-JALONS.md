@@ -15,3 +15,5 @@ Le fil utilise uniquement les communautés consultables. Conserver les limites d
 Le 30 décembre, les deux suites distantes de la PR 102 sur 0de0659 ont signalé le montage partiel du panneau Eco Relay. Le composant fonctionne aussi en mode embarqué. Le test contrôle désormais le refus sans effet, puis chaque accord explicite. Les tests de calcul vérifient aussi les dernières unités et les deux ordres de remboursement.
 
 L’audit distant de la tête 17851fd2 a signalé GHSA-rx28-c24h-x234. Une seule dépendance de développement mise à jour. Audit npm local réussi, maintenir les contrôles Chromium et WebKit.
+
+Le 31 décembre, l’arbre de la PR 102 a passé les deux contrôles de branche. La livraison a été arrêtée avant l’accès en écriture à la production. Le premier passage WebKit sur deux gestionnaires a échoué puis réussi tant localement que sur le second passage. Le second échec est reproductible sur le fond Canopée. Retirer uniquement la surcharge. Conserver tous les contrôles. Le passage suivant couvre aussi la préparation de contributions sur les deux feuilles.

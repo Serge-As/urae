@@ -14,3 +14,5 @@ Préparation des copies personnelles, fiche d’entrée par usage, aperçu avant
 J01 • Partage unique des intérêts au franc, contrôles des annulations et des prêts adossés au journal. Les anciens totaux séparés du journal sont signalés. Reprise après changement de groupe et confirmation des réceptions Eco Relay sur chaque transport.
 
 Dépendance de test ws mise à jour de 8.23.1 à 8.23.4 avec son verrou npm. Aucun changement de données, de contrat métier ni de seuil d’audit.
+
+Correction du 31 décembre. L’essai de réouverture sans réseau a détecté une surcharge de couleur de fond. Conserver le fond d’origine de Canopée et le test de référence. Sur chaque séance ouverte, État et Répartir affichent une simulation privée, plafonnée par les soldes documentés et indépendante du journal. Les montants proposés ne deviennent que des brouillons dans les champs habituels. Vérifier le compte, le groupe, la séance, la version de la cellule, les droits et les réservations avant toute reprise. Aucune modification des priorités du règlement ni du moteur de remboursement.
