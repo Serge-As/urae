@@ -139,6 +139,8 @@ test('A01 sovereign callbacks execute real import, packet and Vault events',asyn
       ledger:async()=>({summary:{cashBalance:0}}),
       relayReceiverIdentity:async()=>null,
       importRelayPairingMaterial:async material=>{calls.pairing++;calls.lastPairing=material;},
+      currentActor:()=> 'user-a01',
+      previewEcoBroadcast:async payload=>({version:1,sections:2,generatedAt:'2026-09-28T12:00:00.000Z',expiresAt:'2026-09-28T12:15:00.000Z'}),
       receiveEcoBroadcast:async payload=>{calls.received.push(payload);return{membershipId:'member-a01',generatedAt:'2026-09-28T12:00:00.000Z'};},
       exportEcoVault:async phrase=>{calls.vaultExport++;calls.vaultPhrase=phrase;return'A01-VAULT';},
       inspectEcoVault:async()=>{calls.vaultInspect++;return{events:2,snapshots:1};},
@@ -162,6 +164,14 @@ test('A01 sovereign callbacks execute real import, packet and Vault events',asyn
 
   const packInput=page.locator('input[accept*=".ecobroadcast"]');
   await packInput.setInputFiles({name:'a01.ecobroadcast',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({kind:'PACK_A01'}))});
+  const accept=page.getByRole('button',{name:'Accepter le relevé'});
+  await expect(accept).toBeVisible();
+  expect(await page.evaluate(()=>window.__a01Calls.received.length)).toBe(0);
+  await page.getByRole('button',{name:'Annuler',exact:true}).first().click();
+  await expect(accept).toBeHidden();
+  expect(await page.evaluate(()=>window.__a01Calls.received.length)).toBe(0);
+  await packInput.setInputFiles({name:'a01.ecobroadcast',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({kind:'PACK_A01'}))});
+  await accept.click();
   await expect.poll(()=>page.evaluate(()=>window.__a01Calls.received.length)).toBe(1);
 
   const pairingRaw=await page.evaluate(async()=>{
@@ -205,6 +215,9 @@ test('A01 sovereign callbacks execute real import, packet and Vault events',asyn
     await window.__a01Guest.waitUntilOpen(12_000);
     window.__a01Guest.send('MEMBER_CAPSULE',{kind:'ROOM_PACKET_A01'});
   });
+  await expect(accept).toBeVisible({timeout:10000});
+  expect(await page.evaluate(()=>window.__a01Calls.received.length)).toBe(1);
+  await accept.click();
   await expect.poll(()=>page.evaluate(()=>window.__a01Calls.received.some(x=>x?.kind==='ROOM_PACKET_A01')),{timeout:10_000}).toBe(true);
   expect(await page.evaluate(()=>window.__a01Calls.errors)).toEqual([]);
   await page.evaluate(()=>window.__a01Guest?.close());

@@ -10,3 +10,5 @@ J10 • Ajout des annonces à audience explicite et des réactions. Les seules f
 J02 • Même calendrier sur la route dédiée et les enregistrements Completion. Refus des tours insuffisamment financés dès la programmation, contrôle répété avant paiement hors ligne et au serveur.
 
 Préparation des copies personnelles, fiche d’entrée par usage, aperçu avant écriture Relay, confirmation, reçu local, fil autorisé et tri suivi. Les procédures de caisse et les montants restent sous le contrôle des registres existants. Les scénarios du calendrier ne créent aucune opération.
+
+J01 • Partage unique des intérêts au franc, contrôles des annulations et des prêts adossés au journal. Les anciens totaux séparés du journal sont signalés. Reprise après changement de groupe et confirmation des réceptions Eco Relay sur chaque transport.

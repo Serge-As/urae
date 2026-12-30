@@ -122,7 +122,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   sender.type=recipient.type=speak.type='button';speak.hidden=previewBox.hidden=true;progress.setAttribute('role','status');
   paths.append(sender,recipient);receive.append(previewBox,speak);
   const panel=document.getElementById('ecoRelayPanel'),intro=el('div',undefined,'stack');
-  intro.append(paths,guide);panel.insertBefore(intro,document.getElementById('ecoRelayWorkspace'));
+  intro.append(paths,guide);if(panel)panel.insertBefore(intro,document.getElementById('ecoRelayWorkspace'));else relay.before(intro);
   const legacy=document.getElementById('ecoRelayLegacyWorkspace');
   if(legacy){const advanced=el('details');advanced.append(el('summary','Transfert entre gestionnaires · options avancées'));legacy.before(advanced);advanced.append(legacy);}
   relay.replaceChildren(status,pairing,broadcast,receive);
@@ -150,7 +150,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
     const utterance=new SpeechSynthesisUtterance(receipt);utterance.voice=voice;utterance.lang=voice.lang;synth.speak(utterance);
   };
   const previewIncoming=async bundle=>{
-    if(reading||pendingBundle)return;
+    if(reading||pendingBundle){notify('Vérifiez ou annulez le relevé en attente avant d’en recevoir un autre.');return;}
     const n=++serial,context=who();reading=true;stopCamera();speak.hidden=true;
     try{
       const data=await app.previewEcoBroadcast(bundle);
@@ -216,7 +216,7 @@ export function mountSovereignOfflineUI({app,getMembers=()=>[],getMeetings=()=>[
   });
   const wireLocalPeer=peer=>{
     peer.onPacket(async packet=>{try{
-      if(packet.type==='MEMBER_CAPSULE'){const capsule=await app.receiveEcoBroadcast(packet.payload);lrCompare.prepend(el('p','Capsule reçue · membre '+capsule.membershipId,'truth-notice'));notify('Compte personnel mis à jour via Eco Local Room.');}
+      if(packet.type==='MEMBER_CAPSULE'){await previewIncoming(packet.payload);}
       else if(packet.type==='MANAGER_DELTA'){
         if(!isManager())throw Error('FORBIDDEN_SCOPE');
         const comparison=await app.confrontLocalRoomManagerDelta(packet.payload),imported=packet.payload?.protocol==='ECO_MANAGER_DELTA_2'?await app.importLocalRoomManagerDelta(packet.payload):{importedCommands:0,mergedSnapshots:0,conflicts:comparison.potentialFinancialConflicts.length};

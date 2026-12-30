@@ -11,3 +11,5 @@ J10 • Le module COMMUNITY.MICRO_ADS possède des routes dédiées, les écritu
 Étendre la vérification de la tontine à chaque préfixe du calendrier, y compris sur le client déconnecté. Les anciens cycles sans calendrier restent distincts.
 
 Le fil utilise uniquement les communautés consultables. Conserver les limites des données de découverte et les deux emplacements distincts, exclusivement en simulation. Les enregistrements du brouillon local et le téléchargement de caisse n’envoient rien à un tiers.
+
+Le 30 décembre, les deux suites distantes de la PR 102 sur 0de0659 ont signalé le montage partiel du panneau Eco Relay. Le composant fonctionne aussi en mode embarqué. Le test contrôle désormais le refus sans effet, puis chaque accord explicite. Les tests de calcul vérifient aussi les dernières unités et les deux ordres de remboursement.
