@@ -4293,9 +4293,9 @@ $('#installBtn').addEventListener('click', async () => {
     if(iosLike()&&!standaloneMode()){showIosInstallGuide();return;}
     if(!standaloneMode())showGenericInstallGuide();
 });
-let swRegistrationPromise=null;
+let swRegistrationPromise=null,installationAttached=false;
 async function ensureCurrentServiceWorker(){
-    if(!('serviceWorker' in navigator))return;
+    if(!('serviceWorker' in navigator)){watchOfflineInstallation();return;}
     if(swRegistrationPromise)return swRegistrationPromise;
     swRegistrationPromise=(async()=>{
     try{
@@ -4321,6 +4321,7 @@ async function ensureCurrentServiceWorker(){
         if(navigator.onLine)setTimeout(()=>{try{reg.update();}catch{}},5000);
     }catch{}
     })();
+    if(!installationAttached){installationAttached=true;watchOfflineInstallation();}
     return swRegistrationPromise;
 }
 
@@ -4623,7 +4624,7 @@ function watchOfflineInstallation(){
     };
   }
   pending();
-  ensureCurrentServiceWorker().then(()=>navigator.serviceWorker.getRegistration('/')).then(observe).catch(stopped);
+  swRegistrationPromise.then(()=>navigator.serviceWorker.getRegistration('/')).then(observe).catch(stopped);
 }
 
-void start().finally(()=>{void ensureCurrentServiceWorker();watchOfflineInstallation();});
+void start().finally(()=>void ensureCurrentServiceWorker());
