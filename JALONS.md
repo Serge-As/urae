@@ -68,3 +68,5 @@ J12 • Les machines de test retéléchargeaient Chromium et WebKit alors que l�
 La préparation locale utilise le gestionnaire réseau déjà en place. Les trois contrôles de reprise de la session et de la file sont réussis. Pour toute révision du cache, mettre à jour la clé annoncée à watchOfflineInstallation avec le contrat de livraison.
 
 Ordre de démarrage du 31 décembre. La préparation est observée à partir de la promesse d’enregistrement du service worker, après la mise en route normale. Le préchargement respecte l’ordre des protections de champ, de la voix et du programme principal. Le contrôle de disponibilité ne lance pas une seconde inscription.
+
+31 décembre • La trace WebKit de la révision 97b28ffb montre le déplacement des liens de la barre pendant l’arrivée des raccourcis de rubrique. Maintenir la position des destinations déjà visibles dans le menu défilé. Ignorer une réponse tardive du groupe précédent. Conserver le cache des deux versions précédentes et vérifier la séquence dans eco-jalons-microads.spec.mjs. Aucun changement de droits, montants ou données distantes.
