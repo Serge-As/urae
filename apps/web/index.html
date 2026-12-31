@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <script src="/src/startup-guard.js?v=15245" defer></script>
+  <link rel="modulepreload" href="/src/field-hardening.js?v=15245">
+  <link rel="modulepreload" href="/src/voice-entry-bootstrap.js?v=15245">
+  <link rel="modulepreload" href="/src/main.js?v=15245">
+  <link rel="modulepreload" href="/src/boot-core.js">
   <script nomodule src="/src/nomodule-fallback.js?v=15245" defer></script>
   <meta name="theme-color" content="#1f6b4f">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -49,6 +53,7 @@
       <div class="actions"><button type="button" id="ecoAccessCheck" class="secondary">Vérifier cet appareil</button><button type="button" class="link-btn" id="ecoAccessReceipt" hidden>Télécharger le diagnostic</button></div>
       <output id="ecoAccessResult" aria-live="polite"></output>
     </details>
+    <div class="eco-install-state"><span data-eco-install-state></span><button type="button" class="secondary" data-eco-install-retry hidden>Reprendre la préparation</button></div>
     <p id="offlineFirstUseNote" class="truth-notice"><strong>Première utilisation hors ligne :</strong> « Créer un compte » fonctionne désormais sans session Internet préalable sur un appareil où Eco-System est déjà installé. Le compte reste local et sera rapproché du serveur seulement lorsque vous déciderez de le finaliser avec Internet.</p>
     <p class="auth-footnote">Le mot de passe du compte local n’est pas stocké en clair. Vos groupes et saisies restent sur l’appareil et les intentions de synchronisation conservent leur auteur d’origine.</p>
   </div>
@@ -1483,6 +1488,7 @@
 <section id="view-settings" class="view">
         <details class="panel" id="ecoPersonalOffline"><summary>Préparer mon appareil hors ligne</summary>
           <p>Conservez ici vos relevés, alertes et premières pages de discussion. La publication aux autres utilisateurs attend le réseau.</p>
+          <div class="eco-install-state"><span data-eco-install-state></span><button type="button" class="secondary" data-eco-install-retry hidden>Reprendre la préparation</button></div>
           <div class="actions"><button id="personalOfflineRead" type="button" class="secondary">Vérifier les copies</button><button id="personalOfflineLoad" type="button" class="primary">Actualiser mes copies</button></div>
           <div class="stack" id="personalOfflineList" aria-live="polite"></div>
         </details>

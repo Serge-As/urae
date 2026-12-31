@@ -1,5 +1,5 @@
 import {bindEcoOffer} from './eco-offer-ui.js';
-import {renderMarketQuoteBoard,appendGroupBuyCard} from './market-quotes-ui.js';
+import {clearMarketQuoteBoard,renderMarketQuoteBoard,appendGroupBuyCard} from './market-quotes-ui.js';
 import {appendMarketOrderCard} from './market-order-board.js';
 import {openWhatsAppShare,focusEcoShareTarget} from './share-out.js';
 const el=id=>document.getElementById(id);
@@ -73,8 +73,20 @@ export const mountAdvancedUI=({app,notify,showError,getMembers,fmt,translate,isM
   };
 
   const marketRows=async()=>app.activeGroup()?(await app.listWorkspaceRecords(undefined,app.activeGroup())).filter(r=>r.tags.includes('market-engine')):[];
+  const marketScope=()=>JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]);
+  let requestedMarket=0,boardOwner='';
+  window.addEventListener('eco:context-changed',()=>{
+    if(boardOwner!==marketScope()||!isManager()){
+      requestedMarket++;boardOwner='';clearMarketQuoteBoard(el('marketQuoteBoard'));
+    }
+  });
   const renderMarket=async()=>{
-    if(!app.activeGroup())return;const captured=JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]),rows=await marketRows();if(captured!==JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]))return;const stocks=rows.filter(r=>r.data.marketKind==='STOCK_ITEM'),orders=rows.filter(r=>r.data.marketKind==='MARKET_ORDER'),buys=rows.filter(r=>r.data.marketKind==='GROUP_BUY');
+    const revision=++requestedMarket,captured=marketScope();
+    if(!app.activeGroup()){clearMarketQuoteBoard(el('marketQuoteBoard'));return;}
+    const rows=await marketRows();
+    if(revision!==requestedMarket||captured!==marketScope())return;
+    boardOwner=captured;
+    const stocks=rows.filter(r=>r.data.marketKind==='STOCK_ITEM'),orders=rows.filter(r=>r.data.marketKind==='MARKET_ORDER'),buys=rows.filter(r=>r.data.marketKind==='GROUP_BUY');
     for(const id of ['orderStockItem','groupBuyStock']){const s=el(id);if(!s)continue;const current=s.value;s.replaceChildren();if(id==='groupBuyStock')s.append(opt('',tx('Sans article lié','No linked item')));for(const x of stocks)s.append(opt(x.id,x.title));if([...s.options].some(o=>o.value===current))s.value=current;}
     const buyerSelect=el('orderBuyer');if(buyerSelect){const selected=buyerSelect.value;buyerSelect.replaceChildren(opt('',tx('Aucun compte lié','No linked account')));for(const m of getMembers().filter(m=>m.status==='active'&&m.userId))buyerSelect.append(opt(m.userId,m.displayName||m.name||m.userId));if([...buyerSelect.options].some(o=>o.value===selected))buyerSelect.value=selected;}
     renderMarketQuoteBoard({root:el('marketQuoteBoard'),app,stocks,quotes:rows.filter(x=>x.data.marketKind==='MARKET_QUOTE'),orders,isManager,tx,fmt,refresh:renderMarket,notify,showError});

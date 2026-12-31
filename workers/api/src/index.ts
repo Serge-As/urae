@@ -89,7 +89,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-jalons-20261230';
+const RELEASE_PWA_CACHE='eco-system-v15245-reprise-20261231';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();

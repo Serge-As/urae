@@ -2542,6 +2542,8 @@ const openModule = async (id) => {
     // Retain an early menu click until account, group and catalogue are ready.
     // Secondary panel reads must not block navigation; startup restores the
     // latest history state so it preserves the destination chosen meanwhile.
+    navigationInteractionRevision++;
+    cancelNavigationRestoration();
     let startup;
     do { startup=applicationStartup; await startup; } while(startup!==applicationStartup);
     const m = modules.find(x => x.id === id);
@@ -2553,8 +2555,7 @@ const openModule = async (id) => {
         await go('ecosystem',{anchor:'marketEnginePanel',force:true});
         if(captured!==JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]))return;
         const panel=document.getElementById('marketEnginePanel');if(panel)panel.open=true;
-        if(id==='MARKETPLACE.CORE')await personalShopsUI.open();
-        await advancedUI.openMarket();return;
+        await Promise.all([advancedUI.openMarket(),id==='MARKETPLACE.CORE'?personalShopsUI.open():Promise.resolve()]);return;
     }
     if(m.status==='FOUNDATION_ACTIVE'&&['COMMUNITY.FORUM','COMMUNITY.PRO_HUBS'].includes(id)){
         go('ecosystem',{anchor:'communityEnginePanel',force:true});
@@ -3670,7 +3671,12 @@ const renderGlobalSearch = () => { const q = val('globalSearch').toLowerCase(); 
     b.onclick = () => void openModule(m.id);
     root.append(b);
 } };
-$('#globalSearch').addEventListener('input', renderGlobalSearch);
+// Paste, speech and mobile autofill can arrive without a key or a pointer.
+$('#globalSearch').addEventListener('input',()=>{
+    navigationInteractionRevision++;
+    cancelNavigationRestoration();
+    renderGlobalSearch();
+});
 let universalSearchTimer;
 let universalSearchRevision=0;
 let universalSearchScope='';
@@ -4209,9 +4215,10 @@ const scheduleConnectivityRecovery=(event,immediate=false)=>{
     if(immediate){eventDrivenConnectivityRecovery(event);return;}
     connectivityRecoveryTimer=setTimeout(()=>{connectivityRecoveryTimer=0;eventDrivenConnectivityRecovery(event);},400);
 };
-window.addEventListener('online',()=>{app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});});
+let refreshInstallationStatus=()=>{};
+window.addEventListener('online',()=>{app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});void refreshInstallationStatus();});
 window.addEventListener('eco:transport-retry-ready',eventDrivenConnectivityRecovery);
-window.addEventListener('offline',()=>{networkRecoveryNeeded=true;offlineConfrontationDeferred=false;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}persistNavState(captureNavState());renderConnectivity();});
+window.addEventListener('offline',()=>{networkRecoveryNeeded=true;offlineConfrontationDeferred=false;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}persistNavState(captureNavState());renderConnectivity();void refreshInstallationStatus();});
 window.addEventListener('pageshow',event=>scheduleConnectivityRecovery(event));
 window.addEventListener('eco:server-budget-blocked',renderConnectivity);
 window.addEventListener('eco:transport-degraded',()=>{
@@ -4286,9 +4293,9 @@ $('#installBtn').addEventListener('click', async () => {
     if(iosLike()&&!standaloneMode()){showIosInstallGuide();return;}
     if(!standaloneMode())showGenericInstallGuide();
 });
-let swRegistrationPromise=null;
+let swRegistrationPromise=null,installationAttached=false;
 async function ensureCurrentServiceWorker(){
-    if(!('serviceWorker' in navigator))return;
+    if(!('serviceWorker' in navigator)){watchOfflineInstallation();return;}
     if(swRegistrationPromise)return swRegistrationPromise;
     swRegistrationPromise=(async()=>{
     try{
@@ -4314,6 +4321,7 @@ async function ensureCurrentServiceWorker(){
         if(navigator.onLine)setTimeout(()=>{try{reg.update();}catch{}},5000);
     }catch{}
     })();
+    if(!installationAttached){installationAttached=true;watchOfflineInstallation();}
     return swRegistrationPromise;
 }
 
@@ -4557,4 +4565,66 @@ $('#logoutBtn').addEventListener('click',async()=>{try{await app.logout();microA
 window.addEventListener('offline',()=>{renderConnectivity();const claim=document.querySelector('#claimLocalAccountBtn');if(claim&&!claim.hidden){claim.disabled=true;claim.textContent=tx('Compte local · Internet requis pour finaliser','Local account · Internet needed to finalize');}});
 // Authentication and the first usable workspace take precedence over shell
 // installation downloads, especially on a slow phone or a cold browser profile.
+// Only a complete receipt for this release can mark the shell as ready.
+// The separate dataset checks remain necessary for each actor and group.
+function watchOfflineInstallation(){
+  const key='eco-system-v15245-reprise-20261231';
+  const notes=[...document.querySelectorAll('[data-eco-install-state]')];
+  const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
+  if(!notes.length)return;
+  const show=(msg,canRetry=false)=>{
+    for(const note of notes)note.textContent=msg;
+    for(const b of retry)b.hidden=!canRetry;
+  };
+  if(!('serviceWorker' in navigator)||!('caches' in window)){
+    show(tx('Mode hors ligne indisponible dans ce navigateur.','Offline mode unavailable in this browser.'));return;
+  }
+  let ready=false,epoch=0,watched;
+  const pending=()=>show(navigator.onLine?tx('Préparation hors ligne en cours. Gardez cette page ouverte.','Preparing offline access. Keep this page open.'):tx('Préparation interrompue. Les copies déjà présentes sont conservées.','Offline setup interrupted. Existing copies are preserved.'),!navigator.onLine);
+  const stopped=()=>{if(!ready)show(tx('Installation incomplète. Conservez les données du navigateur et reprenez avec Internet.','Installation incomplete. Keep browser data and resume online.'),true);};
+  const check=async()=>{
+    const turn=++epoch;
+    try{
+      const response=await caches.match('/__eco_release_ready__',{cacheName:key});
+      const receipt=response?.ok?await response.json():null;
+      if(turn!==epoch)return;
+      ready=Boolean(navigator.serviceWorker.controller&&receipt?.cache===key&&receipt.assets>0);
+      if(ready)show(tx('Application disponible hors ligne. Vérifiez aussi les copies du compte et du groupe.','App available offline. Check account and group copies separately.'));
+      else if(watched?.installing||!watched)pending();
+      else stopped();
+    }catch{if(turn===epoch){ready=false;stopped();}}
+  };
+  const observe=reg=>{
+    if(!reg){stopped();return;}
+    if(watched!==reg){
+      watched=reg;
+      const follow=()=>{const worker=reg.installing;if(!worker)return;pending();
+        worker.addEventListener('statechange',()=>{if(worker.state==='activated')void check();else if(worker.state==='redundant')stopped();});};
+      reg.addEventListener('updatefound',follow);follow();
+    }
+    void check();
+  };
+  navigator.serviceWorker.addEventListener('message',e=>{
+    const d=e.data;
+    if(ready||d?.kind!=='ECO_INSTALL_PROGRESS'||d.cache!==key||!Number.isSafeInteger(d.done)||!Number.isSafeInteger(d.total)||d.total<=0||d.done<0||d.done>d.total)return;
+    show(tx('Préparation hors ligne · ','Offline setup · ')+d.done+' / '+d.total+tx(' ressources vérifiées',' assets checked'));
+  });
+  navigator.serviceWorker.addEventListener('controllerchange',()=>void check());
+  refreshInstallationStatus=check;
+  for(const b of retry){
+    b.textContent=tx('Reprendre la préparation','Resume setup');
+    b.onclick=async()=>{
+      if(!navigator.onLine){stopped();return;}
+      pending();
+      try{
+        const reg=await navigator.serviceWorker.getRegistration('/');
+        if(reg){observe(reg);if(!reg.installing)await reg.update();void check();}
+        else{swRegistrationPromise=null;await ensureCurrentServiceWorker();observe(await navigator.serviceWorker.getRegistration('/'));}
+      }catch{stopped();}
+    };
+  }
+  pending();
+  swRegistrationPromise.then(()=>navigator.serviceWorker.getRegistration('/')).then(observe).catch(stopped);
+}
+
 void start().finally(()=>void ensureCurrentServiceWorker());

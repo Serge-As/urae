@@ -23,3 +23,9 @@ Le module de simulation a révélé un téléchargement de trop après coupure. 
 Rejouer aussi la preuve structurelle des lots de six sur le service worker. Le correctif conserve la boucle APP_SHELL et les deux clés de navigation.
 
 Le téléchargement des navigateurs de la PR s’est bloqué sur la machine de qualification. Réutiliser la même image Playwright que pour la livraison et vérifier explicitement les exécutables. Les suites sur PR comprennent désormais le scénario à deux gestionnaires et les échanges entre deux groupes, sans modifier les suites d’origine.
+
+Après le déploiement 47132669, trois passages de qualification séparée ont respectivement échoué à l’affichage du devis, du carnet et de la recherche. Ces tests ont réussi sur la même source dans le déploiement. La correction traite la perte de saisie au rafraîchissement, l’ordre de retour des devis et la priorité de la navigation. Vérifier les essais historiques et la préparation hors ligne de la nouvelle révision.
+
+La reprise de connexion et les intentions financières conservent un propriétaire unique. La lecture du reçu de préparation se fait en parallèle de ce traitement. Contrôle offline-authenticated-shell relancé.
+
+Ordre de démarrage du 31 décembre. La préparation est observée à partir de la promesse d’enregistrement du service worker, après la mise en route normale. Le préchargement respecte l’ordre des protections de champ, de la voix et du programme principal. Le contrôle de disponibilité ne lance pas une seconde inscription.
