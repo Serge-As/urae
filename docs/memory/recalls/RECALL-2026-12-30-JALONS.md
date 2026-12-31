@@ -23,3 +23,5 @@ Le module de simulation a révélé un téléchargement de trop après coupure. 
 Rejouer aussi la preuve structurelle des lots de six sur le service worker. Le correctif conserve la boucle APP_SHELL et les deux clés de navigation.
 
 Le téléchargement des navigateurs de la PR s’est bloqué sur la machine de qualification. Réutiliser la même image Playwright que pour la livraison et vérifier explicitement les exécutables. Les suites sur PR comprennent désormais le scénario à deux gestionnaires et les échanges entre deux groupes, sans modifier les suites d’origine.
+
+Après le déploiement 47132669, trois passages de qualification séparée ont respectivement échoué à l’affichage du devis, du carnet et de la recherche. Ces tests ont réussi sur la même source dans le déploiement. La correction traite la perte de saisie au rafraîchissement, l’ordre de retour des devis et la priorité de la navigation. Vérifier les essais historiques et la préparation hors ligne de la nouvelle révision.

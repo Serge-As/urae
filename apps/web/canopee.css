@@ -1715,3 +1715,5 @@ body.eco-canopee .eco-envelope-triggers button[data-envelope=amount]{background:
 #ecoMemberEnvelope footer{position:sticky;bottom:0;padding:12px 0;border-top:1px solid #c5dbce}
 #ecoMemberEnvelope output{font-size:.92rem;font-weight:600;flex:1 0 100%}
 #ecoMemberEnvelope footer button{width:100%;min-height:44px}
+
+.eco-install-state{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;font-size:.84rem;line-height:1.45;color:#214c40;background:#ecf7f1;border-radius:12px;padding:.6rem .75rem;margin:.6rem 0}.eco-install-state:has(span:empty){display:none}body.eco-canopee #authForm label.auth-private-device{display:flex;align-items:center;gap:10px;line-height:1.4}body.eco-canopee #authForm label.auth-private-device input{flex:0 0 auto;margin:0}

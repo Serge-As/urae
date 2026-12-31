@@ -2,12 +2,41 @@ const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefi
 const context=app=>JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]);
 const option=(value,text)=>{const e=node('option',text);e.value=value;return e;};
 const field=(form,id,label,type='text',required=false)=>{const l=node('label',label),e=node(type==='select'?'select':'input');e.id=id;if(type!=='select')e.type=type;e.required=required;l.append(e);form.append(l);return e;};
+// A refresh of the same board must not dismount a live editor. No form
+// values leave this DOM node until a deliberate submission.
+const quoteEditors=new WeakMap();
+export function clearMarketQuoteBoard(root){
+ if(!root)return;
+ quoteEditors.delete(root);root.replaceChildren();root.hidden=true;
+}
 export function renderMarketQuoteBoard({root,app,stocks,quotes,orders,isManager,tx,fmt,refresh,notify,showError}){
- if(!root)return;root.replaceChildren();root.hidden=!isManager();if(!isManager())return;
+ if(!root)return;
+ if(!isManager()||!app.activeGroup()){clearMarketQuoteBoard(root);return;}
+ root.hidden=false;
  const captured=context(app),current=()=>captured===context(app)&&isManager();
+ const listed=stocks.filter(x=>x.data.published&&x.data.ownership!=='POT_RESERVED');
+ const articles=()=>listed.map(s=>option(s.id,s.title+(s.data.variant?' · '+s.data.variant:'')));
+ const label=tx('Établir le devis','Create quote'),prev=quoteEditors.get(root);
+ if(prev&&prev.scope===captured&&prev.form.parentNode===root&&(prev.label===label||prev.dirty||prev.busy)){
+   // Keep the focused element, keyboard and submission lock. Never silently
+   // switch a draft to another item when its stock has just disappeared.
+   while(prev.form.nextSibling)prev.form.nextSibling.remove();
+   const chosen=prev.stock.value,signature=JSON.stringify(listed.map(s=>[s.id,s.title,s.data.variant,s.data.unitPrice]));
+   if(signature!==prev.signature){
+     prev.stock.replaceChildren(...articles());
+     const found=listed.find(s=>s.id===chosen),prior=prev.prices.get(chosen);
+     if(found&&(!prev.dirty||found.data.unitPrice===prior))prev.stock.value=chosen;
+     else if(prev.dirty){
+       prev.stock.prepend(option('',tx('Article modifié · choisissez à nouveau','Item changed · select again')));
+       prev.stock.value='';
+     }
+     prev.signature=signature;prev.prices=new Map(listed.map(s=>[s.id,s.data.unitPrice]));
+   }
+ }else{
+ root.replaceChildren();
  root.append(node('h3',tx('Devis, coûts rendus et acceptation','Quotes, landed costs and acceptance')),node('p',tx('Un devis ne réserve rien. Les frais laissés vides restent inconnus ; leur confirmation est nécessaire avant acceptation.','A quote reserves nothing. Blank costs remain unknown and must be confirmed before acceptance.'),'hint'));
  const form=node('form',undefined,'form-grid market-quote-form');
- const stock=field(form,'quoteStockItem',tx('Article et variante','Item and variant'),'select',true);for(const s of stocks.filter(x=>x.data.published&&x.data.ownership!=='POT_RESERVED'))stock.append(option(s.id,s.title+(s.data.variant?' · '+s.data.variant:'')));
+ const stock=field(form,'quoteStockItem',tx('Article et variante','Item and variant'),'select',true);stock.append(...articles());
  const quantity=field(form,'quoteQuantity',tx('Quantité','Quantity'),'number',true);quantity.min='1';quantity.step='1';quantity.value='1';
  const customer=field(form,'quoteCustomer',tx('Référence client','Customer reference'),'text',true);customer.maxLength=240;
  const price=field(form,'quoteUnitPrice',tx('Prix unitaire XAF ; vide = prix de vitrine','Unit price XAF; blank = listed price'),'number');price.min='0';price.step='1';
@@ -16,8 +45,11 @@ export function renderMarketQuoteBoard({root,app,stocks,quotes,orders,isManager,
  const expires=field(form,'quoteValidUntil',tx('Offre valable jusqu’au','Offer valid until'),'datetime-local',true);
  const terms=field(form,'quoteDeliveryTerms',tx('Remise, délai et conditions convenus','Agreed handover, timing and terms'),'text',true);terms.maxLength=500;
  const save=node('button',tx('Établir le devis','Create quote'),'secondary');save.type='submit';form.append(save);root.append(form);
- let pending=false;
- form.onsubmit=e=>{e.preventDefault();if(pending||!current())return;pending=true;save.disabled=true;void(async()=>{try{await app.createMarketQuote({stockItemId:stock.value,quantity:Number(quantity.value),customerRef:customer.value.trim(),unitPrice:price.value===''?undefined:Number(price.value),freight:freight.value===''?null:Number(freight.value),otherCosts:other.value===''?null:Number(other.value),validUntil:new Date(expires.value).toISOString(),deliveryTerms:terms.value.trim()});if(current()){notify(tx('Devis enregistré ; aucun stock réservé.','Quote saved; no stock reserved.'));await refresh();}}catch(error){if(current())showError(error);}finally{pending=false;save.disabled=false;}})();};
+ const state={scope:captured,form,stock,label,dirty:false,busy:false,signature:JSON.stringify(listed.map(s=>[s.id,s.title,s.data.variant,s.data.unitPrice])),prices:new Map(listed.map(s=>[s.id,s.data.unitPrice]))};
+ quoteEditors.set(root,state);
+ form.oninput=form.onchange=()=>{state.dirty=true;};
+ form.onsubmit=e=>{e.preventDefault();if(state.busy||!current()||quoteEditors.get(root)!==state)return;state.busy=true;save.disabled=true;const entered=[...form.querySelectorAll('input,select')];for(const field of entered)field.disabled=true;void(async()=>{try{await app.createMarketQuote({stockItemId:stock.value,quantity:Number(quantity.value),customerRef:customer.value.trim(),unitPrice:price.value===''?undefined:Number(price.value),freight:freight.value===''?null:Number(freight.value),otherCosts:other.value===''?null:Number(other.value),validUntil:new Date(expires.value).toISOString(),deliveryTerms:terms.value.trim()});if(current()&&quoteEditors.get(root)===state){state.dirty=false;form.reset();notify(tx('Devis enregistré ; aucun stock réservé.','Quote saved; no stock reserved.'));await refresh();}}catch(error){if(current())showError(error);}finally{state.busy=false;save.disabled=false;for(const field of entered)field.disabled=false;}})();};
+ }
  if(!quotes.length){root.append(node('p',tx('Aucun devis pour ce groupe.','No quote for this group.'),'hint'));return;}
  const choices=node('div',undefined,'market-quote-choices'),selected=new Set(),compare=node('button',tx('Comparer 2 à 4 devis','Compare 2 to 4 quotes'),'secondary'),result=node('div');compare.type='button';result.id='marketQuoteComparison';result.setAttribute('aria-live','polite');
  for(const q of quotes){const l=node('label'),check=node('input');check.type='checkbox';check.value=q.id;check.dataset.quoteCompare=q.id;check.onchange=()=>{if(check.checked)selected.add(q.id);else selected.delete(q.id);};l.append(check,document.createTextNode(q.title+' · '+q.data.quantity+' · '+q.data.customerRef));choices.append(l);}

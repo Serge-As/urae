@@ -22,3 +22,5 @@ Installation sur réseau lent. Conserver les deux clés de navigation, les compa
 Le reçu de disponibilité énumère les chemins installés. Le traitement par six porte sur les téléchargements distincts.
 
 Infrastructure de test en lecture seule. Reprise de l’image de production pour les essais de navigateur sur PR, contrôle de la version des exécutables et ajout de la préparation des contributions et des annonces en bases éphémères. Aucun changement des fichiers servis, des autorisations ou des critères de réussite des contrôles existants.
+
+31 décembre • La saisie dans le champ global invalide une restauration tardive. Les cartes et devis restent soumis aux droits du gestionnaire. Préserver le formulaire jusqu’à confirmation, sans stockage d’identité supplémentaire. Séparer la préparation de l’application de celle des données locales. Activer uniquement le cache complet. La présence d’un manifeste et d’un contrôleur est nécessaire pour annoncer la disponibilité. Aucune nouvelle opération comptable. Voir tests/browser/eco-reprise-affichage.spec.mjs.
