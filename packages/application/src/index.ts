@@ -1367,6 +1367,20 @@ export class ConnectedApplication {
     await this.queueLocal('RUBRIC_POLICIES_V1',{groupId:this.activeGroupId,rubricId,policies:prepared});return updated;
   }
   async previewRubricCycle(rubricId:string,input:{memberCount:number;collectedFromMembers:number;solidarityCoverageAmount?:number;beneficiaryDisbursement?:number}):Promise<RubricCyclePreview>{if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/rubrics/${encodeURIComponent(rubricId)}/preview-cycle`,{method:'POST',body:JSON.stringify(input)});}
+  async meetingPlans(meetingId:string,input?:Record<string,unknown>):Promise<WorkspaceRecord[]>{
+    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    if(this.isOffline())throw Error('NETWORK_UNAVAILABLE');
+    const path='/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/meetings/'+encodeURIComponent(meetingId)+'/member-plans';
+    const result=await this.request<{rows:WorkspaceRecord[]}>(path,input?{method:'POST',body:JSON.stringify(input),cache:'no-store'}:{cache:'no-store'});
+    return result.rows;
+  }
+  async managementHandover(input?:{action:'PROPOSE'|'ACCEPT'|'DECLINE'|'CANCEL';proposal?:string;from?:string;to?:string;decision?:string;fromRevision?:number;toRevision?:number}):Promise<WorkspaceRecord|null>{
+    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    if(this.isOffline())throw Error('NETWORK_UNAVAILABLE');
+    const path='/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/management-handover';
+    const result=await this.request<{change:WorkspaceRecord|null}>(path,input?{method:'POST',body:JSON.stringify(input),cache:'no-store'}:{cache:'no-store'});
+    return result.change;
+  }
   async updateMemberLifecycle(membershipId:string,input:{status?:string;roles?:string[];reason?:string;probationEndsAt?:string;historicalJoinedAt?:string;expectedRevision?:number}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(!this.isOffline())try{return await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/members/'+encodeURIComponent(membershipId)+'/lifecycle',{method:'PUT',body:JSON.stringify(input)});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
@@ -1466,10 +1480,14 @@ export class ConnectedApplication {
     await this.saveCached('/api/v1/groups',[...existingGroups.filter(g=>g.id!==groupId),group]);
     await this.saveCached(`/api/v1/groups/${encodeURIComponent(groupId)}/operating-policy`,group.operatingPolicy??starterGroupOperatingPolicy());
     const owner:MembershipView={id:`membership_owner_${groupId}`,tenantId:this.tenantId,groupId,userId:this.actorId,memberNumber:1,roles:['founder','manager'],status:'active',joinedAt:group.createdAt,displayName:this.displayName};
-    await this.saveCached(`/api/v1/groups/${encodeURIComponent(groupId)}/members`,[owner]);
-    await this.saveCached(`/api/v1/groups/${encodeURIComponent(groupId)}/meetings`,[]);
-    const localRubrics:RubricDefinition[]=[];
-    for(const plan of project.rubrics??[]){const hash=await this.sha256Hex(JSON.stringify([this.tenantId,groupId,plan.key]));localRubrics.push({id:'rubric_launch_'+hash,tenantId:this.tenantId,groupId,name:plan.name,aliases:[],facets:{direction:'MIXED',obligation:'CUSTOM',medium:'CASH',refundability:'CUSTOM',replenishment:'CUSTOM',interestMode:'CUSTOM',eligibilityMode:'RULE_BASED'},policies:plan.policyDraft,activityPlan:structuredClone(plan),status:'ACTIVE',source:'GROUP_CUSTOM',version:1,createdAt:stamp,updatedAt:stamp});}
+    const groupPath='/api/v1/groups/'+encodeURIComponent(groupId);
+    const [existingMembers,existingMeetings,existingRubrics]=await Promise.all([
+      this.cached<MembershipView[]>(groupPath+'/members'),this.cached<MeetingSession[]>(groupPath+'/meetings'),
+      this.cached<RubricDefinition[]>(groupPath+'/rubrics')]);
+    if(!existingMembers?.length&&(!previous||previous.createdBy===this.actorId))await this.saveCached(groupPath+'/members',[owner]);
+    if(!existingMeetings)await this.saveCached(groupPath+'/meetings',[]);
+    const localRubrics:RubricDefinition[]=existingRubrics?.slice()??[];
+    for(const plan of project.rubrics??[]){const hash=await this.sha256Hex(JSON.stringify([this.tenantId,groupId,plan.key]));if(localRubrics.some(row=>row.id==='rubric_launch_'+hash))continue;localRubrics.push({id:'rubric_launch_'+hash,tenantId:this.tenantId,groupId,name:plan.name,aliases:[],facets:{direction:'MIXED',obligation:'CUSTOM',medium:'CASH',refundability:'CUSTOM',replenishment:'CUSTOM',interestMode:'CUSTOM',eligibilityMode:'RULE_BASED'},policies:plan.policyDraft,activityPlan:structuredClone(plan),status:'ACTIVE',source:'GROUP_CUSTOM',version:1,createdAt:stamp,updatedAt:stamp});}
     await this.saveCached(`/api/v1/groups/${encodeURIComponent(groupId)}/rubrics`,localRubrics);
     await this.queueLocal('GROUP_PROJECT_CONVERT_V1',{projectId,groupId},'convert:'+projectId);return group;
   }
@@ -1483,10 +1501,12 @@ export class ConnectedApplication {
 
   async addMember(displayName:string):Promise<Membership>{
     if(!this.activeGroupId)throw new Error('ACTIVE_GROUP_REQUIRED');
-    if(!this.isOffline())try{return await this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`,{method:'POST',body:JSON.stringify({displayName,locale:this.locale})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
+    const scope=this.activeGroupId,actor=this.actorId,userId=makeId('user'),membershipId=makeId('membership');
+    if(!this.isOffline())try{return await this.request(`/api/v1/groups/${encodeURIComponent(scope)}/members`,{method:'POST',body:JSON.stringify({userId,membershipId,displayName,locale:this.locale})});}catch(error){if(!(error instanceof Error)||error.message!=='NETWORK_UNAVAILABLE')throw error;}
     const name=displayName.trim();if(!name)throw Error('MEMBER_NAME_REQUIRED');
     const existing=await this.cached<MembershipView[]>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`)??[],nextNumber=Math.max(0,...existing.map(x=>Number(x.memberNumber)||0))+1;
-    const stamp=new Date().toISOString(),userId=makeId('user'),membershipId=makeId('membership'),membership:MembershipView={id:membershipId,tenantId:this.tenantId,groupId:this.activeGroupId,userId,memberNumber:nextNumber,roles:['member'],status:'active',joinedAt:stamp,displayName:name};
+    if(scope!==this.activeGroupId||actor!==this.actorId)throw Error('ACTIVE_GROUP_CHANGED');
+    const stamp=new Date().toISOString(),membership:MembershipView={id:membershipId,tenantId:this.tenantId,groupId:this.activeGroupId,userId,memberNumber:nextNumber,roles:['member'],status:'active',joinedAt:stamp,displayName:name};
     await this.patchCachedArray<MembershipView>(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/members`,rows=>rows.some(x=>x.id===membershipId)?rows:[...rows,membership]);
     await this.queueLocal('MEMBER_ADD_V1',{groupId:this.activeGroupId,userId,membershipId,displayName:name,locale:this.locale,createdAt:stamp});
     return membership;
@@ -2402,6 +2422,7 @@ export class ConnectedApplication {
     const effectiveRepayments=repayments.length?repayments:(cached?.repayments??[]),effectiveInterestReceipts=interestReceipts.length?interestReceipts:(cached?.interestReceipts??[]);
     return{generatedAt:new Date().toISOString(),source:'LOCAL_LEDGER_RECEIPTS_AND_SOVEREIGN_JOURNAL',sourceDetail:'LAST_KNOWN_GOOD_PLUS_LOCAL_LEDGER_SHEETS_LOAN_PERIODS_AND_SOVEREIGN_JOURNAL',loanDisbursements,distributionPolicy:cached?.distributionPolicy??{eligibilityPolicy:'ALL_DEPOSITS',classicShareBasisPoints:7000,schoolShareBasisPoints:1000,borrowerShareBasisPoints:0,officeShareBasisPoints:2000,reserveShareBasisPoints:0,borrowerWeightMode:'VOLUME_TIME_INTEREST',eligibleThroughClassic:10,eligibleThroughSchool:7,poolingMode:'POOLED',residualPolicy:'TIME_WEIGHTED',recordId:null},members:members.map(m=>({id:m.id,displayName:m.displayName,status:m.status})),rubrics:savingsRubrics.map(r=>({id:r.id,name:r.name})),meetings:ordered.map((m,i)=>({id:m.id,title:m.title,session:i+1,scheduledAt:m.scheduledAt??m.openedAt,status:m.status})),deposits:effectiveDeposits,savingsSeries,repayments:effectiveRepayments,interestReceipts:effectiveInterestReceipts,loanPeriods:normalizedPeriods.length?normalizedPeriods:(cached?.loanPeriods??[]),loanDebts,closedLoanIds:loanRows.filter(x=>['CLOSED','CANCELLED','REJECTED'].includes(String(x.data?.completionState??''))).map(x=>x.id),otherDebts:cached?.otherDebts??[],totals:{classicPrincipal,schoolPrincipal,totalPrincipal:classicPrincipal+schoolPrincipal,totalSavings,totalPrincipalRepaid,recoveredInterest:recoveredInterestFinal,outstandingPrincipal,outstandingInterest,nextInterestProjected,otherDebt,totalDebt,totalDebtIncludingNextInterest,cashBalance:Number(ledgerState.summary?.cashBalance??cached?.totals?.cashBalance??0)+pendingCashDelta},health:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - TOTAL_CURRENT_DEBT >= TOTAL_SAVINGS',left:healthLeft,right:totalSavings,difference:healthLeft-totalSavings,passes:healthLeft>=totalSavings},healthWithNext:{formula:'(TOTAL_REPAYMENTS + TOTAL_INTEREST_COLLECTED) - (TOTAL_CURRENT_DEBT + NEXT_INTEREST) >= TOTAL_SAVINGS',left:healthWithNextLeft,right:totalSavings,difference:healthWithNextLeft-totalSavings,passes:healthWithNextLeft>=totalSavings},interestByAccount:cached?.interestByAccount??{},warnings:[...(cached?.warnings??[]),...(recoveredInterestFinal===0?['NO_REALIZED_INTEREST_FOUND']:[]),...pendingWarnings],localPending:pendingFinancial.length>0,offline:true};
   }
+  readonly scenarioMath={applyLoanPayment,allocateSavingsYield,splitInterestPool,eligibleSavingsDeposits};
   async previewSavingsYield(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return allocateSavingsYield(input);}
   async previewWorkbookSavingsYield(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return simulateWorkbookYieldPipeline(input);}
   async previewCapitalAtWorkYield(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return allocateCapitalAtWorkYield(input);}

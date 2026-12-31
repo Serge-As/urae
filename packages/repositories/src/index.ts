@@ -4,6 +4,14 @@ import type {
   RubricDefinition, GovernanceKnowledgeClaim, WorkspaceRecord
 } from '../../contracts/src/index.js';
 
+export interface ManagementChange {
+  previous?:WorkspaceRecord;
+  record:WorkspaceRecord;
+  before:Membership[];
+  after:Membership[];
+  audit:AuditEvent;
+}
+
 export interface FinancialOperation {
   kind: 'contribution' | 'reversal' | 'cash_in' | 'cash_out' | 'loan_disbursement' | 'loan_repayment' | 'tontine_benefit' | 'opening_balance' | 'transfer';
   entry: LedgerEntry;
@@ -137,6 +145,7 @@ export interface PlatformRepository {
   getGroup(tenantId: Id, id: Id): Group | undefined | Promise<Group | undefined>;
   listGroups(tenantId: Id): Group[] | Promise<Group[]>;
 
+  commitManagementChange(change:ManagementChange):void|Promise<void>;
   saveMembership(membership: Membership): void | Promise<void>;
   getMembership(tenantId: Id, groupId: Id, membershipId: Id): Membership | undefined | Promise<Membership | undefined>;
   listMemberships(tenantId: Id, groupId: Id): Membership[] | Promise<Membership[]>;
@@ -387,6 +396,13 @@ export class InMemoryPlatformRepository implements PlatformRepository {
   getGroup(tenantId: Id, id: Id): Group | undefined { const x = this.groups.get(id); return x?.tenantId === tenantId ? structuredClone(x) : undefined; }
   listGroups(tenantId: Id): Group[] { return [...this.groups.values()].filter(x => x.tenantId === tenantId).map(x => structuredClone(x)); }
 
+  commitManagementChange({previous,record,before,after,audit}:ManagementChange){
+    if(JSON.stringify(this.workspaceRecords.get(record.id))!==JSON.stringify(previous) ||
+       before.some(m=>JSON.stringify(this.memberships.get(m.id))!==JSON.stringify(m)))throw Error('STALE_MEMBERSHIP_VERSION');
+    this.workspaceRecords.set(record.id,structuredClone(record));
+    for(const m of after)this.memberships.set(m.id,structuredClone(m));
+    this.audits.set(audit.id,structuredClone(audit));
+  }
   saveMembership(membership: Membership): void { this.memberships.set(membership.id, structuredClone(membership)); }
   getMembership(tenantId: Id, groupId: Id, membershipId: Id): Membership | undefined {
     const x = this.memberships.get(membershipId); return x?.tenantId === tenantId && x.groupId === groupId ? structuredClone(x) : undefined;
@@ -921,6 +937,34 @@ export class D1PlatformRepository implements PlatformRepository {
   saveGroup(x:Group){return this.saveRecord('group',x,{tenantId:x.tenantId,groupId:x.id});}
   async getGroup(t:Id,id:Id){const x=await this.byId<Group>('group',id);return x?.tenantId===t?x:undefined;}
   listGroups(t:Id){return this.list<Group>('group','tenant_id=?',[t]);}
+  async commitManagementChange({previous,record,before,after,audit}:ManagementChange){
+    // A single atomic batch. Only an audit inserted against the exact reviewed
+    // records can release the remaining writes, including the two role changes.
+    const scope=[record.tenantId,record.groupId],stamp=record.updatedAt;
+    const match="SELECT 1 FROM platform_records WHERE tenant_id=? AND group_id=? AND record_type=? AND record_id=?";
+    const conditions=[previous?'EXISTS ('+match+' AND data_json=?)':'NOT EXISTS ('+match+')'];
+    const args:unknown[]=[...scope,'workspace_record',record.id];
+    if(previous)args.push(JSON.stringify(previous));
+    for(const m of before){
+      conditions.push('EXISTS ('+match+' AND data_json=?)');
+      args.push(...scope,'membership',m.id,JSON.stringify(m));
+    }
+    const columns='(record_type,record_id,tenant_id,group_id,assignee_id,idempotency_key,data_json,updated_at)';
+    const gate=this.db.prepare("INSERT INTO platform_records "+columns+
+      " SELECT 'audit',?,?,?,NULL,NULL,?,? WHERE "+conditions.join(' AND '))
+      .bind(audit.id,...scope,JSON.stringify(audit),stamp,...args);
+    const owner=" WHERE EXISTS ("+match+")";
+    const proof=[...scope,'audit',audit.id];
+    const writes=[gate,this.db.prepare("INSERT INTO platform_records "+columns+
+      " SELECT 'workspace_record',?,?,?,?,NULL,?,?"+owner+
+      " ON CONFLICT(record_type,record_id) DO UPDATE SET data_json=excluded.data_json,updated_at=excluded.updated_at,assignee_id=excluded.assignee_id")
+      .bind(record.id,...scope,record.createdBy,JSON.stringify(record),stamp,...proof)];
+    for(const m of after)writes.push(this.db.prepare("UPDATE platform_records SET data_json=?,updated_at=?"+owner+
+      " AND record_type='membership' AND tenant_id=? AND group_id=? AND record_id=?")
+      .bind(JSON.stringify(m),stamp,...proof,...scope,m.id));
+    await this.db.batch(writes);
+    if(!await this.byId<AuditEvent>('audit',audit.id))throw Error('STALE_MEMBERSHIP_VERSION');
+  }
   saveMembership(x:Membership){return this.saveRecord('membership',x,{tenantId:x.tenantId,groupId:x.groupId,assigneeId:x.userId});}
   async getMembership(t:Id,g:Id,id:Id){const x=await this.byId<Membership>('membership',id);return x?.tenantId===t&&x.groupId===g?x:undefined;}
   listMemberships(t:Id,g:Id){return this.list<Membership>('membership','tenant_id=? AND group_id=?',[t,g]);}

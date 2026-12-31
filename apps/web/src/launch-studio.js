@@ -250,24 +250,25 @@ export function mountLaunchStudio({app,getGroups,getRubrics,getEditors,restoreEd
   const renderPreview=()=>{
     const root=byId('launchPreview');if(!root)return;root.replaceChildren();const profile=readProfile();
     const card=document.createElement('article');card.className='item';
-    textLine(card,'Origine',profile.origin.mode);
+    const caption=id=>byId(id)?.selectedOptions?.[0]?.textContent||value(id);
+    textLine(card,'Origine',caption('launchOrigin'));
     textLine(card,'Groupe',value('projectName'));
-    textLine(card,'Famille',value('groupKind'));
+    textLine(card,'Famille',caption('groupKind'));
     if(value('groupKind')==='rotating_tontine')textLine(card,'Variante de tontine',({MONEY:'Argent',IN_KIND:'En nature',HYBRID:'Hybride argent + nature'})[String(profile.tontineVariant??'MONEY')]||String(profile.tontineVariant??'MONEY'));
-    textLine(card,'Gouvernance',value('governanceModel'));
+    textLine(card,'Gouvernance',caption('governanceModel'));
     textLine(card,'Création historique',profile.origin.historicalCreatedAt||'Nouveau groupe / non renseignée');
     textLine(card,'Exercice',profile.cycle.label||profile.origin.currentExerciseLabel||'À préciser');
-    textLine(card,'Calendrier',[profile.cycle.cadence,profile.cycle.meetingDay,profile.cycle.expectedSessions?profile.cycle.expectedSessions+' séance(s) prévues':''].filter(Boolean).join(' · ')||'À préciser');
+    textLine(card,'Calendrier',[caption('cycleCadence'),profile.cycle.meetingDay,profile.cycle.expectedSessions?profile.cycle.expectedSessions+' séance(s) prévues':''].filter(Boolean).join(' · ')||'À préciser');
     textLine(card,'Membres prévus',String(profile.members.expectedMembers??'—'));
-    textLine(card,'Constitution des membres',profile.members.rosterMode||'Progressive');
+    textLine(card,'Constitution des membres',caption('rosterMode')||'Progressive');
     const historical=profile.origin.mode==='IMPORT_EXISTING'||Boolean(profile.origin.historicalCreatedAt);
     textLine(card,'Adhésion après création',historical?'Lien/code sécurisé → rapprochement avec la fiche membre historique':'Lien/code sécurisé → adhésion directe possible sans seconde action du responsable');
     const rubrics=getRubrics();
     textLine(card,'Rubriques principales',rubrics.map(r=>r.name).join(', ')||'Aucune');
     const rubricBox=document.createElement('div');rubricBox.className='stack';
     for(const r of rubrics){
-      const line=document.createElement('article');line.className='item';const p=r.activityPlan;
-      textLine(line,r.name,[p?.kind,p?.participationMode,p?.nominalAmount?.amount!==undefined?p.nominalAmount.amount+' '+(p.nominalAmount.currency||'XAF'):'',p?.sessions?p.sessions+' séance(s)':''].filter(Boolean).join(' · '));
+      const line=document.createElement('article');line.className='item';const p=r.activityPlan??r;
+      textLine(line,r.name,[({TONTINE:'Tontine',CONTRIBUTION:'Cotisation',SAVINGS:'Épargne',SOLIDARITY:'Solidarité',LOAN:'Prêt',REPAYMENT:'Remboursement'})[p.kind],p?.nominalAmount?.amount!==undefined?p.nominalAmount.amount+' '+(p.nominalAmount.currency||'XAF'):'',p?.sessions?p.sessions+' séance(s)':''].filter(Boolean).join(' · '));
       rubricBox.append(line);
     }
     if(rubrics.length)card.append(rubricBox);

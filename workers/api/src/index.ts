@@ -57,6 +57,8 @@ import { BusinessStudioService } from '../../../packages/business-studio/src/ind
 import { GrowthReferralService, InMemoryReferralBudgetStore, D1ReferralBudgetStore, type ReferralBudgetStore } from '../../../packages/growth-referral/src/index.js';
 import { KnowledgeAcademyService } from '../../../packages/knowledge-academy/src/index.js';
 import { ValueNetworkService } from '../../../packages/value-network/src/index.js';
+import {meetingPlans,meetingPlanModule} from '../../../packages/domain/src/member-meeting-plan.js';
+import {managementHandover,handoverModule} from '../../../packages/domain/src/management-handover.js';
 import { GroupReconstitutionService } from '../../../packages/group-reconstitution/src/index.js';
 import { CreatorTalentService } from '../../../packages/creator-talent/src/index.js';
 import { QuietWatchService } from '../../../packages/quiet-watch/src/index.js';
@@ -89,7 +91,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-navigation-20261231';
+const RELEASE_PWA_CACHE='eco-system-v15245-groupes-20261231';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();
@@ -945,6 +947,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     return out.sort((a,b)=>String(b.data.deletedAt??b.createdAt).localeCompare(String(a.data.deletedAt??a.createdAt)));
   };
   const visibleWorkspace=async(record:WorkspaceRecord)=>{
+    if(record.moduleId===handoverModule||record.moduleId===meetingPlanModule)return false;
     if(record.moduleId==='COMMUNITY.MICRO_ADS')return false;
     if(record.moduleId.startsWith('NOTIFY.'))return notifications.canReadRecord(record);
     if(record.tags.includes('market-engine')&&record.data.marketScopeId&&!record.groupId)return market.canReadScope(String(record.data.marketScopeId));
@@ -1880,6 +1883,39 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(memberNumberOrder&&request.method==='PUT'){
       const groupId=memberNumberOrder[1]!,body=await readJson<Record<string,unknown>>(request),membershipIds=strArray(body.membershipIds);
       return json(await foundation.setMemberNumberOrder(ctx.tenantId,groupId,membershipIds,String(body.operationId??ctx.requestId)),200,cors);
+    }
+    const plansRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/meetings\/([^/]+)\/member-plans$/);
+    if(plansRoute&&['GET','POST'].includes(request.method)){
+      const group=await requireGroup(decodeURIComponent(plansRoute[1]!)),meetingId=decodeURIComponent(plansRoute[2]!);
+      const input=request.method==='POST'?await readJson<Record<string,unknown>>(request):undefined;
+      if(request.method==='POST'&&!input)throw Error('INVALID_PLAN');
+      const {rows,changed}=await meetingPlans(repo,group,ctx.actorId,meetingId,input);
+      if(changed&&input){
+        const review=input.action==='REVIEW'||input.action==='RETURN';
+        const message=input.action==='SHARE'?'Une proposition vous attend dans Simuler. Vérifiez les montants avec le membre.':
+          input.action==='WITHDRAW'?'Un membre a retiré sa proposition.':input.action==='RETURN'?'Veuillez revoir votre proposition de séance.':
+          'Votre proposition a été examinée. Vérifiez le reçu après la saisie.';
+        await notifications.publish(group.id,{title:'Préparation de séance',message,channels:['IN_APP'],
+          audience:review?'SELECTED':'MANAGERS',...(review?{selectedMembershipIds:[String(rows[0]!.data.membershipId)]}:{}),
+          priority:'NORMAL',action:{view:review?'dashboard':'operations',label:'Simuler'}}).catch(()=>{});
+      }
+      return json({rows},200,{...cors,'cache-control':'no-store'});
+    }
+    const managementRoute=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/management-handover$/);
+    if(managementRoute&&['GET','POST'].includes(request.method)){
+      const group=await requireGroup(decodeURIComponent(managementRoute[1]!));
+      const input=request.method==='POST'?await readJson<Record<string,unknown>>(request):undefined;
+      if(request.method==='POST'&&(!input||typeof input.action!=='string'))throw Error('INVALID_HANDOVER');
+      const change=await managementHandover(repo,group,ctx.actorId,input);
+      if(change&&input){
+        const ids=[String(change.data.from),String(change.data.to)];
+        const founder=(await repo.listMemberships(ctx.tenantId,group.id)).find(m=>m.userId===group.createdBy);
+        if(founder)ids.push(founder.id);
+        const message=change.data.state==='PROPOSED'?'Passation proposée. Le successeur doit répondre dans Membres.':
+          change.data.state==='ACCEPTED'?'Passation acceptée. Les habilitations ont été actualisées.':'Passation arrêtée. Les habilitations sont inchangées.';
+        await notifications.publish(group.id,{title:'Passation de gestion',message,channels:['IN_APP'],audience:'SELECTED',selectedMembershipIds:[...new Set(ids)],priority:'HIGH',action:{view:'members',label:'Passation de gestion'}}).catch(()=>{});
+      }
+      return json({change},200,{...cors,'cache-control':'no-store'});
     }
     const memberLifecycle=url.pathname.match(/^\/api\/v1\/groups\/([^/]+)\/members\/([^/]+)\/lifecycle$/);
     if(memberLifecycle&&request.method==='PUT'){
@@ -3279,6 +3315,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
     if(request.method==='POST'&&url.pathname==='/api/v1/workspaces'){
       const body=await readJson<Record<string,unknown>>(request);
       const moduleId=String(body.moduleId??'').trim(); const title=String(body.title??'').trim();
+      if(moduleId===meetingPlanModule||moduleId===handoverModule)throw Error('FORBIDDEN_SCOPE');
       if(moduleId==='COMMUNITY.MICRO_ADS')throw Error('CANONICAL_MICRO_AD_ROUTE_REQUIRED');
       if(moduleId.startsWith('NOTIFY.'))throw Error('CANONICAL_NOTIFICATION_ROUTE_REQUIRED');
       if(!moduleId||!PRODUCT_MODULES.some(x=>x.id===moduleId)) throw new Error('INVALID_MODULE_ID');
@@ -3521,7 +3558,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
         const status=String(input.status??existing.status) as import('../../../packages/contracts/src/index.js').Membership['status'];if(!['invited','waitlisted','trial','active','suspended','left'].includes(status))throw Error('INVALID_MEMBERSHIP_STATUS');
         const expected=input.expectedRevision===undefined?Number(existing.lifecycleRevision??0):finite(input.expectedRevision);
         if(expected!==Number(existing.lifecycleRevision??0)){
-          if(Number(existing.lifecycleRevision??0)>expected&&existing.status===status){await markApplied();return json({accepted:true,stored:true,membership:existing,replayed:true},200,cors);}
+          if(Number(existing.lifecycleRevision??0)>expected&&existing.status===status&&(!input.roles||JSON.stringify(existing.roles)===JSON.stringify(strArray(input.roles)))&&(!input.reason||input.reason===existing.lifecycleReason)){await markApplied();return json({accepted:true,stored:true,membership:existing,replayed:true},200,cors);}
           throw Error('STALE_MEMBERSHIP_VERSION');
         }
         const roles=input.roles===undefined?existing.roles:strArray(input.roles);if(existing.userId===group.createdBy&&!roles.includes('founder'))throw Error('FOUNDER_ROLE_REQUIRED');

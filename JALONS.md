@@ -70,3 +70,11 @@ La préparation locale utilise le gestionnaire réseau déjà en place. Les troi
 Ordre de démarrage du 31 décembre. La préparation est observée à partir de la promesse d’enregistrement du service worker, après la mise en route normale. Le préchargement respecte l’ordre des protections de champ, de la voix et du programme principal. Le contrôle de disponibilité ne lance pas une seconde inscription.
 
 31 décembre • La trace WebKit de la révision 97b28ffb montre le déplacement des liens de la barre pendant l’arrivée des raccourcis de rubrique. Maintenir la position des destinations déjà visibles dans le menu défilé. Ignorer une réponse tardive du groupe précédent. Conserver le cache des deux versions précédentes et vérifier la séquence dans eco-jalons-microads.spec.mjs. Aucun changement de droits, montants ou données distantes.
+
+
+## 31 décembre · Groupes et simulations
+- [x] Création courte par le studio. Reprise du registre, contrôle des noms, rapprochement de compte et solde référencé sur journal vide.
+- [x] Proposition de passation, accord du successeur, retrait ou refus. La responsabilité de fondateur est conservée.
+- [x] Simulation privée hors réseau. Épargne, prêts, dettes, cotisations, tontines, intérêts et enveloppes. Propositions de séance vers les brouillons modifiables du gestionnaire, validation dans la feuille.
+- [ ] Vérifier les rappels calendrier sur les appareils cibles, la livraison publique et les groupes pilotes. Ne pas activer les paiements.
+- Reprise technique dans tests/eco-jalons-groupes.test.mjs et tests/browser/eco-jalons-groupes.spec.mjs. La liste partagée est dans le commentaire 8253825190 de la discussion 77.

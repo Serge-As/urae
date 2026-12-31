@@ -850,6 +850,11 @@ const renderMembers = async providedMembers => {
     const stagedMembers = stagedGroupRender?.members;
     if (stagedGroupRender && providedMembers === undefined) stagedGroupRender.members = undefined;
     members = (providedMembers??stagedMembers??await app.listMembers(stagedGroupRender?.snapshotOnly ? {snapshotOnly:true} : {})).filter(x=>x.status!=='left');
+    for(const b of document.querySelectorAll('[data-group-path=scenario]')){
+      b.hidden=!app.activeGroup();
+      b.textContent=isManager()?tx('Simuler et étudier les propositions','Simulate and review proposals'):tx('Simuler ma séance','Simulate my meeting');
+    }
+    const rosterButton=document.querySelector('[data-group-path=roster]');if(rosterButton)rosterButton.hidden=!isManager();
     const list = $('#memberList'),select = $('#contributionMember'),manageSelect=document.querySelector('#memberManageSelect');
     list.replaceChildren();select.replaceChildren();manageSelect?.replaceChildren();
     const sortDate=m=>Date.parse(m.historicalJoinedAt??m.joinedAt??'')||Number.MAX_SAFE_INTEGER;
@@ -961,10 +966,60 @@ document.querySelector('#memberTrashBtn')?.addEventListener('click',()=>void(asy
     try{await app.moveToTrash('MEMBER',m.id);await renderMembers();await renderTrash();toast(tx('Membre placé dans la corbeille.','Member moved to trash.'));}catch(e){fail(e);}
 })());
 
+let nextMeetingTick;
+const refreshNextMeeting=()=>{
+ const box=document.getElementById('ecoMeetingShortcut');
+ if(!box)return;
+ clearTimeout(nextMeetingTick);
+ box.hidden=true;box.replaceChildren();
+ const id=app.activeGroup(),group=groups.find(g=>g.id===id);
+ if(!group||!app.currentActor()||!members.some(m=>m.groupId===id&&m.userId===app.currentActor()&&m.status==='active'))return;
+ const manage=isManager(),now=Date.now(),date=m=>Date.parse(m.scheduledAt??m.openedAt);
+ const open=meetings.filter(m=>m.groupId===id&&m.status==='open'&&Number.isFinite(date(m))).sort((a,b)=>date(a)-date(b));
+ const next=open.find(m=>date(m)>=now)??open.at(-1);
+ let saved,alarm;
+ try{
+   const raw=localStorage.getItem('eco.scenario.1.'+JSON.stringify([app.currentTenant(),app.currentActor(),id,manage]));
+   const p=raw&&JSON.parse(raw);
+   if(p?.rows?.length||p?.reminder){
+     saved=p;
+     const a=p.reminder;
+     if(a&&Array.isArray(a.minutes)&&Number.isFinite(a.time)&&now<a.time+86400000&&(!p.meeting||open.some(m=>m.id===p.meeting))){
+       const times=a.minutes.map(n=>a.time-n*60000).filter(Number.isFinite).sort((a,b)=>a-b);
+       alarm=times.filter(t=>t<=now).at(-1);
+       const change=times.find(t=>t>now)??(a.time+86400000);
+       nextMeetingTick=setTimeout(refreshNextMeeting,Math.min(2147483647,Math.max(500,change-now+200)));
+     }
+   }
+ }catch{}
+ const current=alarm&&open.find(m=>m.id===saved.meeting)||next;
+ if(!current&&!saved)return;
+ const title=document.createElement('div'),name=document.createElement('strong'),hint=document.createElement('small');
+ name.textContent=group.name+' · '+(current?.title||tx('Prévision sur cet appareil','Plan on this device'));
+ hint.textContent=alarm?tx('Rappel · vérifiez votre proposition avant de la transmettre.','Reminder · check your proposal before sending it.'):current?new Date(date(current)).toLocaleString(localeTag(uiLocale),{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):tx('Scénario à revoir','Plan to review');
+ title.append(name,hint);box.append(title);
+ const action=(label,fn,primary=false)=>{
+   const button=document.createElement('button');button.type='button';button.className=primary?'primary':'secondary';
+   button.textContent=label;button.onclick=()=>{if(app.activeGroup()===id&&isManager()===manage)fn()};box.append(button);
+ };
+ if(saved)action(tx('Reprendre ma simulation','Resume my simulation'),()=>void import('./group-paths.js').then(mod=>{
+   if(app.activeGroup()===id&&isManager()===manage)return mod.openGroupPath(groupPathContext(),'resume-plan');
+ }).catch(fail),!!alarm);
+ if(current)action(manage?tx('Ouvrir la feuille','Open sheet'):tx('Voir la séance','View meeting'),()=>{
+   if(!meetings.some(m=>m.id===current.id&&m.status==='open'))return refreshNextMeeting();
+   if(manage)go('operations',{anchor:'twoSheetWorkspace',sheetMode:'meeting',matrixMeetingId:current.id,meetingId:current.id,force:true});
+   else go('sessions',{meetingId:current.id,force:true});
+ },!alarm);
+ box.hidden=false;
+};
+window.addEventListener('eco:plan-saved',refreshNextMeeting);
+window.addEventListener('storage',e=>{if(e.key?.startsWith('eco.scenario.1.'))refreshNextMeeting()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshNextMeeting()});
 const renderMeetings = async (providedMeetings,justClosed) => {
     const stagedMeetings = stagedGroupRender?.meetings;
     if (stagedGroupRender && providedMeetings === undefined) stagedGroupRender.meetings = undefined;
     meetings = (providedMeetings??stagedMeetings??await app.listMeetings(stagedGroupRender?.snapshotOnly ? {snapshotOnly:true} : {})).filter(x=>x.status!=='cancelled');
+    refreshNextMeeting();
     const root = $('#meetingList');
     root.replaceChildren();
     const select = $('#contributionMeeting');
@@ -1907,16 +1962,8 @@ const mirrorDraft=(membershipId,rubricId,meetingId,value,from)=>{
     if(input!==from&&!input.disabled)input.value=value;
   }
 };
-const addMemberEnvelope=(host,member,meetingId)=>{
-  if(!isManager()||!meetings.some(m=>m.id===meetingId&&m.status==='open'))return;
-  const actions=document.createElement('span');actions.className='eco-envelope-triggers';
-  const membershipId=member.id;
-  for(const [mode,label] of [['state',tx('État','Status')],['amount',tx('Répartir','Allocate')]]){
-    const b=document.createElement('button');b.type='button';b.className='secondary';
-    b.textContent=label;b.setAttribute('aria-label',label+' · '+member.displayName);b.dataset.envelope=mode;
-    b.onclick=event=>{
-      event.stopPropagation();
-      if(!isManager()||!host.isConnected)return;
+const openMemberProjection=(member,meetingId,mode,proposal)=>{
+      const membershipId=member.id;
       ensureFinancialStorageScope();
       const scope=dashboardScope();
       const isCurrent=()=>dashboardScope()===scope&&isManager()&&activeFinancialMembers().some(m=>m.id===membershipId)&&meetings.some(m=>m.id===meetingId&&m.status==='open');
@@ -1926,8 +1973,10 @@ const addMemberEnvelope=(host,member,meetingId)=>{
         return {key,pending,current:exactCellAmount(membershipId,rubricId,id),version:exactCellVersion(membershipId,rubricId,id)};
       };
       const classify=r=>needsFinancialEntryPosition(r)&&financialNatureForRubric(r)==='CONTRIBUTION'?'TONTINE':financialNatureForRubric(r);
-      const eligible=r=>r.facets?.direction==='INFLOW'&&r.facets?.medium==='CASH'&&['REPAYMENT','TONTINE','CONTRIBUTION'].includes(classify(r));
-      openEnvelope({name:member.displayName,meeting:meetingLabel(meetings.find(m=>m.id===meetingId)),focus:mode,tx,fmt,isCurrent,notify:toast,
+      const eligible=r=>r.facets?.medium==='CASH'&&['REPAYMENT','TONTINE','CONTRIBUTION'].includes(classify(r))&&(
+        r.facets?.direction==='INFLOW'||(r.facets?.direction==='MIXED'&&r.activityPlan?.contributionMode==='MONEY'
+          &&['TONTINE','CONTRIBUTION','SOLIDARITY','SAVINGS','REPAYMENT'].includes(r.activityPlan.kind)));
+      openEnvelope({name:member.displayName,meeting:meetingLabel(meetings.find(m=>m.id===meetingId)),focus:mode,proposal,tx,fmt,isCurrent,notify:toast,
         load:async()=>{
           const ordered=meetings.filter(m=>m.status!=='cancelled').slice().sort((a,b)=>String(a.scheduledAt??a.openedAt).localeCompare(String(b.scheduledAt??b.openedAt)));
           const previous=ordered.slice(0,ordered.findIndex(m=>m.id===meetingId)).slice(-3);
@@ -1951,6 +2000,7 @@ const addMemberEnvelope=(host,member,meetingId)=>{
         },
         prepare:async changes=>{
           if(!isCurrent()||!await ensureFinancialWorkUI().visit(meetingId,membershipId)||!isCurrent())return false;
+          if(proposal?.claim&&(!await proposal.claim()||!isCurrent()))return false;
           if(financialCellDrafts.size+changes.length>120){toast(tx('Validez les brouillons existants avant de continuer.','Confirm existing drafts first.'));return false;}
           for(const row of changes){
             const rubric=activeFinancialRubrics().find(r=>r.id===row.id);
@@ -1968,6 +2018,18 @@ const addMemberEnvelope=(host,member,meetingId)=>{
           persistFinancialCellDrafts();return true;
         }
       });
+};
+const addMemberEnvelope=(host,member,meetingId)=>{
+  if(!isManager()||!meetings.some(m=>m.id===meetingId&&m.status==='open'))return;
+  const actions=document.createElement('span');actions.className='eco-envelope-triggers';
+  const membershipId=member.id;
+  for(const [mode,label] of [['state',tx('État','Status')],['amount',tx('Répartir','Allocate')]]){
+    const b=document.createElement('button');b.type='button';b.className='secondary';
+    b.textContent=label;b.setAttribute('aria-label',label+' · '+member.displayName);b.dataset.envelope=mode;
+    b.onclick=event=>{
+      event.stopPropagation();
+      if(!isManager()||!host.isConnected)return;
+      openMemberProjection(member,meetingId,mode);
     };
     actions.append(b);
   }
@@ -3446,6 +3508,8 @@ window.addEventListener('eco:view-changed',event=>{
 
 const refreshGroupContext = async (providedGroups) => {
     lazyHydratedViewKeys.clear();
+    clearTimeout(nextMeetingTick);$('#ecoMeetingShortcut').hidden=true;$('#ecoMeetingShortcut').replaceChildren();
+    for(const b of document.querySelectorAll('[data-group-path=scenario]'))b.hidden=true;
     window.dispatchEvent(new CustomEvent('eco:context-changed'));recoveryWorkspace.clearForContext();
     financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));
     financialPendingSheetEntries=app.pendingFinancialSheetEntries?.()??[];
@@ -3923,6 +3987,66 @@ const createLaunchGroup=async(resumeProjectId)=>{
   }finally{$('#projectForm').inert=false;button.disabled=false;button.textContent=originalLabel;launchCreationPending=false;}
 };
 $('#createGroupBtn').addEventListener('click',()=>void createLaunchGroup());
+// Share the studio, validation, recovery ticket, and canonical conversion with the full wizard.
+const pilotGroup=()=>groups.find(g=>g.id===app.activeGroup());
+let completedQuick;
+const groupPathContext=()=>{
+ const fill=data=>{
+   const receipt=launchStudio.pendingCreation();
+   if(!launchCreationPending&&completedQuick&&completedQuick.actor===app.currentActor()&&completedQuick.tenant===app.currentTenant()
+     &&completedQuick.revision===projectRevision&&(!receipt||receipt.completedGroupId===completedQuick.id)&&(!receipt?.kit||receipt.kitSaved)){
+     if(receipt)document.getElementById('launchCreationNew')?.click();
+     if(!launchStudio.pendingCreation()){launchStudio.refreshContext(true);completedQuick=undefined}
+   }
+   if(launchCreationPending||launchStudio.pendingCreation())throw Error('PENDING');
+   if(launchEditors.length||val('projectName')||val('launchAssistantText')||val('historyNote')||$('#launchGovernanceFiles')?.files?.length)throw Error('UNSAVED');
+   const plan=data.plan;
+   for(const [id,value] of Object.entries({launchOrigin:data.origin,projectName:data.name,groupKind:data.kind,governanceModel:data.governance,
+     historicalCreatedAt:data.founded,currentExerciseLabel:data.origin==='IMPORT_EXISTING'?data.exercise:'',cycleLabel:data.exercise,
+     cycleExpectedSessions:plan.sessions,cycleStartsAt:data.start,cycleCadence:data.cadence,expectedMembers:plan.memberCount,
+     rosterMode:data.origin==='IMPORT_EXISTING'?'HISTORICAL_RECONCILIATION':'BUILD_LATER',tontineVariant:'MONEY'})){
+     document.getElementById(id).value=String(value);
+   }
+   $('#launchOrigin').dispatchEvent(new Event('change',{bubbles:true}));
+   $('#previewConfirmed').checked=false;
+   addLaunchRubric({plan,skipFocus:true});syncLaunchFamily();
+   $('#projectForm').dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ return {app,tx,go,groups:()=>groups,group:pilotGroup,members:()=>members,manage:isManager,fill,
+   rubrics:()=>activeFinancialRubrics().filter(r=>r.status==='ACTIVE').map(r=>({...r,name:rubricCaption(r),nature:financialNatureForRubric(r)})),
+   meetings:()=>meetings.filter(m=>m.status==='open'),currentMeeting:()=>matrixMeetingId,
+   debt:envelopeDebt,term:groupTerm,
+   prepare:(member,meetingId,proposal)=>{
+     if(!isManager()||!meetings.some(m=>m.id===meetingId&&m.status==='open')||!members.some(m=>m.id===member.id&&m.status==='active'))throw Error('CONFLICT');
+     matrixMeetingId=meetingId;
+     go('operations',{anchor:'twoSheetWorkspace',sheetMode:'meeting',matrixMeetingId:meetingId,force:true});
+     openMemberProjection(member,meetingId,'amount',proposal);
+   },
+   studio:()=>{launchStudio.showStep(6);$('#launchRubrics').scrollIntoView({block:'start'})},
+   launch:async data=>{
+     fill(data);
+     $('#previewConfirmed').checked=true;launchStudio.showStep(10);
+     const revision=projectRevision,actor=app.currentActor(),tenant=app.currentTenant();
+     await createLaunchGroup();
+     const id=launchStudio.pendingCreation()?.completedGroupId;
+     if(id&&actor===app.currentActor()&&tenant===app.currentTenant()&&app.activeGroup()===id)completedQuick={actor,tenant,id,revision};
+     if(data.origin==='IMPORT_EXISTING'&&app.activeGroup()&&pilotGroup()?.name===data.name)go('members',{force:true});
+   },
+   select:async id=>{app.selectGroup(id);go('members',{force:true});await refreshGroupContext()},
+   intake:()=>{go('launch',{force:true,anchor:'onboardingIntakePanel'});launchStudio.showStep(1);$('#onboardingIntakePanel').scrollIntoView({block:'start'})},
+   reloadMembers:async()=>{await renderMembers();await renderLedger();renderOutbox()},
+   refreshPermissions:async()=>{await renderGroups();await renderMembers();shellNavigation.refresh();renderConnectivity()}
+ };
+};
+for(const b of document.querySelectorAll('[data-group-path]'))b.addEventListener('click',async()=>{
+ const scope=()=>JSON.stringify([app.currentActor(),app.activeGroup(),activeViewName()]),key=scope();
+ b.disabled=true;
+ try{
+   const mod=await import('./group-paths.js');
+   if(scope()===key)await mod.openGroupPath(groupPathContext(),b.dataset.groupPath);
+ }catch(e){fail(e)}finally{b.disabled=false}
+});
+
 onSubmit('#memberForm', async (e) => { e.preventDefault(); try {
     await app.addMember(val('memberName'));
     document.getElementById('memberName').value = '';
@@ -4568,7 +4692,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-navigation-20261231';
+  const key='eco-system-v15245-groupes-20261231';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;
