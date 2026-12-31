@@ -4215,9 +4215,10 @@ const scheduleConnectivityRecovery=(event,immediate=false)=>{
     if(immediate){eventDrivenConnectivityRecovery(event);return;}
     connectivityRecoveryTimer=setTimeout(()=>{connectivityRecoveryTimer=0;eventDrivenConnectivityRecovery(event);},400);
 };
-window.addEventListener('online',()=>{app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});});
+let refreshInstallationStatus=()=>{};
+window.addEventListener('online',()=>{app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});void refreshInstallationStatus();});
 window.addEventListener('eco:transport-retry-ready',eventDrivenConnectivityRecovery);
-window.addEventListener('offline',()=>{networkRecoveryNeeded=true;offlineConfrontationDeferred=false;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}persistNavState(captureNavState());renderConnectivity();});
+window.addEventListener('offline',()=>{networkRecoveryNeeded=true;offlineConfrontationDeferred=false;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}persistNavState(captureNavState());renderConnectivity();void refreshInstallationStatus();});
 window.addEventListener('pageshow',event=>scheduleConnectivityRecovery(event));
 window.addEventListener('eco:server-budget-blocked',renderConnectivity);
 window.addEventListener('eco:transport-degraded',()=>{
@@ -4608,7 +4609,7 @@ function watchOfflineInstallation(){
     show(tx('Préparation hors ligne · ','Offline setup · ')+d.done+' / '+d.total+tx(' ressources vérifiées',' assets checked'));
   });
   navigator.serviceWorker.addEventListener('controllerchange',()=>void check());
-  window.addEventListener('online',()=>void check());window.addEventListener('offline',()=>void check());
+  refreshInstallationStatus=check;
   for(const b of retry){
     b.textContent=tx('Reprendre la préparation','Resume setup');
     b.onclick=async()=>{
