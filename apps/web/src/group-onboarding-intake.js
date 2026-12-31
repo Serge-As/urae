@@ -1,5 +1,5 @@
 import { normalizeMemberKey, parseWhatsAppTontineBatch } from '../../../packages/imports/src/index.js';
-import { commitGroupOnboardingDraft } from '../../../packages/application/src/index.js';
+import { commitGroupOnboardingDraft } from '../../../packages/application/src/group-onboarding-commit.js';
 import { mountRegisterCaptureUI } from './register-capture-ui.js';
 import { mountVoiceOnboardingUI } from './voice-onboarding-ui.js';
 

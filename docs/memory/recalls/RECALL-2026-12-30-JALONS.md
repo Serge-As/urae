@@ -31,3 +31,6 @@ La reprise de connexion et les intentions financières conservent un propriétai
 Ordre de démarrage du 31 décembre. La préparation est observée à partir de la promesse d’enregistrement du service worker, après la mise en route normale. Le préchargement respecte l’ordre des protections de champ, de la voix et du programme principal. Le contrôle de disponibilité ne lance pas une seconde inscription.
 
 31 décembre • WebKit a montré que le menu changeait de hauteur au cours du clic sur Marketplace. Le correctif garde les raccourcis du groupe et le contrôleur existant. Les essais du clic différé réussissent sur WebKit et Chromium avec la barre verticale puis horizontale. 33 contrôles locaux ciblés réussis. Ne déduire aucune acceptation de terrain. Vérifier le SHA et le cache navigation-20261231 sur le site.
+
+
+31 décembre · Rejouer la création de douze parts sur dix séances puis la reprise sur registre avec deux comptes synthétiques. Vérifier une préparation hors réseau, les propositions, leur examen et le mandat accepté avec solde initial inchangé. La synchronisation des décisions de droits et l’envoi volontaire demandent le réseau. Les simulations et rappels conservés sur cet appareil restent séparés par compte, groupe et rôle. Contrôler le cache groupes-20261231, la version publique et la navigation mobile. Aucun paiement réel ni validation terrain.

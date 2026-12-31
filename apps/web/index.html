@@ -130,8 +130,9 @@
       <section id="view-dashboard" class="view active">
         <header class="cockpit-welcome">
           <div><span class="eyebrow">MON ESPACE ECO</span><h1 id="cockpitGreeting">Votre journée, vos possibilités</h1><p id="cockpitContext">Vos groupes, vos activités et vos opportunités au même endroit.</p><small class="cahier-code">1.5.2.45 · Associations · Tontines rotatives · Prospérité partagée</small></div>
-          <div class="actions"><button class="primary" type="button" data-go="assistant">✦ Parler à Eco IA</button><button class="secondary" type="button" data-go="launch">＋ Créer / intégrer</button></div>
+          <div class="actions"><button class="primary" type="button" data-group-path="scenario" hidden>Simuler ma séance</button><button class="secondary" type="button" data-go="assistant">✦ Parler à Eco IA</button><button class="secondary" type="button" data-go="launch">＋ Créer / intégrer</button></div>
         </header>
+        <div id="ecoMeetingShortcut" class="eco-next-meeting" hidden></div>
         <div class="cockpit-workbench">
           <section class="cockpit-focus"><span class="eyebrow">AVANCER ENSEMBLE</span><h2>Que voulez-vous accomplir ?</h2><p>Une séance à préparer, une idée à partager, une opportunité à saisir.</p><div class="actions"><button class="primary" type="button" data-go="sessions">Ouvrir mes séances →</button><button class="secondary" type="button" data-go="inbox">Mes actions à traiter</button></div><p class="cockpit-mode-note">Mode financier réel désactivé · données de démonstration.</p></section>
           <section class="panel" id="journeyPanel"><div class="panel-head"><div><span class="eyebrow">À VOTRE RYTHME</span><h2>Reprendre le fil</h2></div></div><div id="journeyRecent" class="journey-recent"></div><details class="journey-settings"><summary>Ma mémoire de navigation</summary><p class="hint">Derniers espaces uniquement, sur cet appareil, pendant 30 jours, séparés par compte et groupe. Aucun montant ni contenu de conversation.</p><label class="inline-check"><input type="checkbox" id="journeyRemember">Retenir mes espaces récents</label><button type="button" id="journeyClear" class="link-btn">Effacer cet historique</button></details></section>
@@ -223,7 +224,7 @@
       <section id="view-assistant" class="view" aria-label="Eco IA"><div class="page-head"><div><span class="eyebrow">ECO IA · FR / EN</span><h1>Un coup de main, au bon endroit.</h1><p>Expliquez votre besoin, relisez la proposition et choisissez la suite.</p></div></div><div id="assistantWorkspace"></div></section>
 
       <section id="view-discovery" class="view">
-        <div class="page-head"><div><span class="eyebrow">Lot B</span><h1>Discovery · Identity · Membership</h1><p>Le membre cherche un groupe ; le groupe recherche des candidats consentants. L'adhésion reste gouvernée.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Trouver son groupe</span><h1>Découverte et adhésion</h1><p>Cherchez un groupe ou répondez à une invitation. Le groupe précise ses conditions d’adhésion.</p></div></div>
         <div class="two-col">
           <section class="panel">
             <h2>Rechercher des groupes</h2>
@@ -290,7 +291,8 @@
       </section>
 
       <section id="view-launch" class="view">
-        <div class="page-head"><div><span class="eyebrow">Lot C · Studio guidé anti-régression</span><h1>Créer, intégrer ou transformer un groupe</h1><p>Eco-System accompagne le groupe depuis son origine réelle jusqu’à la prévisualisation finale. Une tontine existante peut évoluer en association sans perdre son identité ni son histoire.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Premier pas</span><h1>Créer, intégrer ou transformer un groupe</h1><p>Créez un groupe, reprenez un registre ou utilisez le studio pour personnaliser les règles et transformer une tontine en association.</p></div></div>
+        <div class="eco-flow-actions"><button type="button" class="primary" data-group-path="quick">Créer rapidement</button><button type="button" class="secondary" data-group-path="resume">Reprendre un groupe</button></div>
         <section class="panel">
           <div class="journey" id="launchJourney">
             <div class="journey-step active" data-launch-indicator="1"><span class="n">1</span><b>Origine</b><small>Nouveau · existant · transformation</small></div>
@@ -424,9 +426,10 @@
       </section>
 
       <section id="view-operations" class="view">
-        <div class="page-head"><div><span class="eyebrow">Pilotage transversal du groupe</span><h1>Centre opérationnel</h1><p>Le contenu historique est conservé : membres, feuilles liées, gouvernance, impayés, rapports, recrutement, règles vivantes et suivi des capacités. Les séances disposent désormais de leur propre espace métier.</p></div><div class="page-meta"><button type="button" class="primary" data-go="sessions">Ouvrir les Séances</button></div></div>
+        <div class="page-head"><div><span class="eyebrow">Séances et registres</span><h1>Centre opérationnel</h1><p>Choisissez la feuille de séance ou la fiche individuelle. Les deux affichent les mêmes saisies. Vérifiez chaque montant avant de le valider.</p></div><div class="page-meta"><button type="button" class="primary" data-go="sessions">Ouvrir les Séances</button></div></div>
         <div id="noActiveGroupOperations" class="panel empty-state">Sélectionnez ou créez d'abord un groupe.</div>
         <div id="operationsContent">
+          <div class="eco-flow-actions"><button type="button" class="primary" data-group-path="scenario" hidden>Simuler et étudier les propositions</button></div>
           <section class="panel" id="twoSheetWorkspace"><div class="panel-head"><div><h2>Saisie financière des membres</h2><p>Ce sont les deux feuilles de saisie. Cliquez une cellule pour ouvrir un petit éditeur au-dessus de la case, sans quitter le tableau.</p></div><div class="view-switch"><button id="meetingSheetViewBtn" class="active" type="button">Votre feuille de séance</button><button id="individualSheetsViewBtn" type="button">Vos fiches individuelles</button></div></div>
             <details id="ecoOfflineStatus" class="eco-cash-report" hidden>
               <summary>Préparer la séance hors ligne</summary>
@@ -547,9 +550,10 @@
       </section>
 
       <section id="view-members" class="view">
-        <div class="page-head"><div><span class="eyebrow">Gestion du groupe</span><h1>Membres & habilitations</h1><p>Ajouter un membre, gérer son statut et ses rôles, puis ouvrir son Dossier Membre sans passer par la séance.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Gestion du groupe</span><h1>Membres & habilitations</h1><p>Consultez les fiches et les rôles. Retrouvez ici le registre et les passations de gestion.</p></div></div>
         <div id="noActiveGroupMembers" class="panel empty-state">Sélectionnez ou créez d'abord un groupe.</div>
         <div id="membersContent">
+          <div class="eco-flow-actions"><button type="button" class="secondary" data-group-path="scenario" hidden>Simuler ma séance</button><button type="button" class="secondary" data-group-path="roster" hidden>Reprendre le registre</button><button type="button" class="secondary" data-group-path="handover">Passation de gestion</button></div>
           <div class="two-col">
             <section class="panel"><h2>Membres du groupe</h2>
               <form id="memberForm" class="inline-form"><input id="memberName" required placeholder="Nom du membre"><button class="primary">Ajouter membre</button></form>
@@ -575,7 +579,7 @@
       </section>
 
       <section id="view-finance" class="view">
-        <div class="page-head"><div><span class="eyebrow">Lot E</span><h1>Configuration financière · simulations · contrôle</h1><p>Les cotisations réelles se saisissent sur « Votre feuille de séance » ou « Vos fiches individuelles ». Ici, le Bureau configure les règles, simule, rapproche et contrôle les finances.</p></div><div class="page-meta"><button id="openAssistanceRulebookBtn" type="button" class="link-btn">Règles Assistance</button><button id="openSavingsLabBtn" type="button" class="link-btn">Épargne + Intérêts</button></div></div>
+        <div class="page-head"><div><span class="eyebrow">Règles et contrôles</span><h1>Configuration financière · simulations · contrôle</h1><p>Les cotisations réelles se saisissent sur « Votre feuille de séance » ou « Vos fiches individuelles ». Ici, le Bureau configure les règles, simule, rapproche et contrôle les finances.</p></div><div class="page-meta"><button id="openAssistanceRulebookBtn" type="button" class="link-btn">Règles Assistance</button><button id="openSavingsLabBtn" type="button" class="link-btn">Épargne + Intérêts</button></div></div>
         <nav class="finance-toc" aria-label="Plan de la page Finance"><a href="#financeEntryGuide">Saisie des cotisations</a><a href="#loanOfficialConfig" data-open-target="loanCompletionPanel">Prêts + Intérêts</a><a href="#assistanceRulebookPanel">Assistances</a><a href="#savingsYieldLab">Épargne + Intérêts</a><a href="#advancedFinancePanel">Contrôles avancés</a><a href="#financeLedgerPanel">Historique financier</a></nav>
         <div id="noActiveGroupFinance" class="panel empty-state">Sélectionnez ou créez d'abord un groupe.</div>
         <div id="financeContent">
@@ -933,7 +937,7 @@
       </section>
 
       <section id="view-ecosystem" class="view">
-        <div class="page-head"><div><span class="eyebrow">Lots F–I</span><h1>Communauté, économie, croissance et accompagnement</h1><p>Les grands services du Cahier sont désormais organisés par domaine au lieu d’être noyés dans une simple liste.</p></div><div class="page-meta"><span class="pill">Community</span><span class="pill">Marketplace</span><span class="pill">Academy & IA</span></div></div>
+        <div class="page-head"><div><span class="eyebrow">Vie du groupe</span><h1>Communauté, économie, croissance et accompagnement</h1><p>Retrouvez vos discussions, les offres et les projets de votre communauté.</p></div><div class="page-meta"><span class="pill">Community</span><span class="pill">Marketplace</span><span class="pill">Academy & IA</span></div></div>
         <nav class="eco-workspace-jump" aria-label="Accès aux espaces existants">
           <button type="button" data-view="ecosystem" data-anchor="interestCommunityPanel">Communautés</button>
           <button type="button" data-view="ecosystem" data-anchor="marketEnginePanel">Marketplace</button>
@@ -1421,7 +1425,7 @@
       </section>
 
       <section id="view-inbox" class="view">
-        <div class="page-head"><div><span class="eyebrow">Transversal</span><h1>Inbox · Support · Offline</h1><p>Une interdiction raisonnable doit proposer une voie d'autorisation, de recours ou de régularisation lorsque c'est possible.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Mes démarches</span><h1>Messages, assistance et synchronisation</h1><p>Suivez vos demandes, consultez les réponses et vérifiez les éléments qui attendent une connexion.</p></div></div>
         <div class="two-col">
           <section class="panel"><h2>Boîte universelle</h2><ul id="inboxList" class="list"></ul></section>
           <section class="panel" id="notificationCenterPanel"><div class="panel-head"><div><h2>Centre d’alertes</h2><p id="notificationCenterMeta">Notifications du groupe actif, triées par priorité et fraîcheur.</p></div><button id="notificationCenterRefreshBtn" type="button" class="secondary">Actualiser</button></div><div id="notificationCenterList" class="stack"></div></section>
@@ -1475,7 +1479,7 @@
       </section>
 
             <section id="view-relay" class="view">
-        <div class="page-head"><div><span class="eyebrow">Lots 5 & 6</span><h1>Eco Relay · Eco Local</h1><p>Échanges hors Internet entre appareils, confrontation des gestionnaires et diffusion locale assistée. Le transport ne devient jamais l’auteur financier.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Échange entre appareils</span><h1>Eco Relay · Eco Local</h1><p>Transférez les saisies sans Internet. Le gestionnaire contrôle les écarts avant validation. L’auteur de chaque saisie reste identifié.</p></div></div>
         <section class="panel" id="ecoRelayPanel"><div class="panel-head"><div><h2>Eco Relay sécurisé</h2><p>Préparer, exporter, recevoir et vérifier des paquets de synchronisation avec identifiant d’opération, expiration, anti-rejeu et contrôle d’intégrité.</p></div></div><div id="ecoRelayWorkspace" class="stack"><div id="ecoRelayLegacyWorkspace" class="stack"></div><div id="ecoRelaySovereignWorkspace" class="stack"></div></div></section>
         <section class="panel" id="ecoLocalPanel"><div class="panel-head"><div><h2>Eco Local · salle de séance</h2><p>Un responsable ouvre une salle locale ; les appareils associés reçoivent les mises à jour disponibles et renvoient leurs accusés lorsque le transport local est disponible.</p></div></div><div id="ecoLocalWorkspace" class="stack"><div id="ecoLocalLegacyWorkspace" class="stack"></div><div id="ecoLocalSovereignWorkspace" class="stack"></div></div></section>
       </section>
@@ -1492,7 +1496,7 @@
           <div class="actions"><button id="personalOfflineRead" type="button" class="secondary">Vérifier les copies</button><button id="personalOfflineLoad" type="button" class="primary">Actualiser mes copies</button></div>
           <div class="stack" id="personalOfflineList" aria-live="polite"></div>
         </details>
-        <div class="page-head"><div><span class="eyebrow">Lot J</span><h1>Réglages · Sécurité · Compatibilité</h1><p>Préparer le pilote sans activer l'argent réel.</p></div></div>
+        <div class="page-head"><div><span class="eyebrow">Mon appareil et mon compte</span><h1>Réglages · Sécurité · Compatibilité</h1><p>Gérez votre accès, la langue et les données conservées sur cet appareil.</p></div></div>
         <div class="two-col">
           <section class="panel"><h2>Préférences</h2><label>Langue<select id="languageSelect"><option value="fr">Français</option><option value="en">English</option></select></label><button id="modeBtn" class="primary">Mode Ultra Simple</button></section>
           <section class="panel"><h2>État de sécurité</h2><div id="safetyState" class="stack"></div></section>

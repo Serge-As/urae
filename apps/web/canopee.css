@@ -1717,3 +1717,52 @@ body.eco-canopee .eco-envelope-triggers button[data-envelope=amount]{background:
 #ecoMemberEnvelope footer button{width:100%;min-height:44px}
 
 .eco-install-state{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;font-size:.84rem;line-height:1.45;color:#214c40;background:#ecf7f1;border-radius:12px;padding:.6rem .75rem;margin:.6rem 0}.eco-install-state:has(span:empty){display:none}body.eco-canopee #authForm label.auth-private-device{display:flex;align-items:center;gap:10px;line-height:1.4}body.eco-canopee #authForm label.auth-private-device input{flex:0 0 auto;margin:0}
+
+/* Group setup, mandate and isolated financial scenarios */
+.eco-flow-actions,.flow-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
+.eco-flow-actions button,.eco-flow button{min-height:44px;white-space:normal;line-height:1.35}
+.eco-flow-actions button:hover{filter:brightness(.97)}
+dialog.eco-flow{color:var(--ink,#1a3932);background:var(--surface,#fff);padding:0;border:1px solid var(--line,#c0d8cb);border-radius:20px;width:min(700px,calc(100% - 20px));max-width:none;max-height:92vh;max-height:92dvh;overflow:hidden;box-shadow:0 22px 84px #092b2740}
+dialog.eco-flow[open]{display:flex;flex-direction:column;gap:0}
+dialog.eco-flow::backdrop{background:#0327209e}
+.eco-flow>header{display:flex;position:static;justify-content:space-between;align-items:center;gap:1rem;background:#123f35;color:white;padding:12px 20px}
+.eco-flow>header h2{font-size:clamp(17px,3vw,22px);line-height:1.22;color:white;margin:0;overflow-wrap:anywhere}
+.eco-flow>header button{background:#f5f7f3;color:#123f35;min-width:44px;padding:0;font-size:25px}
+.eco-flow .flow-body{min-height:0;display:grid;grid-template-columns:minmax(0,1fr);overflow-y:auto;overscroll-behavior:contain;gap:14px;padding:20px}
+.eco-flow .flow-body :is(p,h3){margin:0;overflow-wrap:anywhere}
+.eco-flow .flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.eco-flow label{display:grid;gap:5px;font-size:14px;font-weight:650;min-width:0}
+.eco-flow :is(input:not([type=checkbox]),textarea,select){font-size:16px;min-width:0;max-width:100%;width:100%;min-height:44px;line-height:1.4;box-sizing:border-box;padding:9px;border-radius:10px}
+.eco-flow .flow-box{background:#eaf5ee;border:1px solid #bcdcc7;border-radius:14px;padding:15px;display:grid;gap:10px;color:#133d32;overflow-wrap:anywhere}
+.eco-flow label.flow-check{display:flex;align-items:center;gap:10px;min-height:44px}
+.eco-flow label.flow-check input{order:-1;width:21px;min-width:21px;height:21px}
+.eco-flow [hidden]{display:none!important}
+.eco-flow .flow-feedback{margin:0;padding:12px 20px;background:#fff3d7;color:#60390a;overflow-wrap:anywhere}
+.eco-flow .flow-feedback:empty{display:none}
+.eco-flow :focus-visible{outline:3px solid #bd730c;outline-offset:2px}
+.eco-flow button:disabled{opacity:.6;cursor:default}
+@media(max-width:580px){
+ .eco-flow .flow-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+ .eco-flow .flow-body{padding:14px}
+ .eco-flow .flow-actions>button,.eco-flow-actions>button{flex:1 1 145px}
+}
+
+.eco-flow.eco-planner {width:min(760px,96vw)}
+.eco-planner .scenario-view,.eco-planner details[open],.eco-planner .scenario-bubble {display:grid;gap:12px;min-width:0}
+.eco-planner details {padding:12px;border:1px solid #c5dacf;border-radius:12px}
+.eco-planner summary {cursor:pointer;font-weight:700;line-height:1.6}
+.eco-planner .scenario-summary {display:grid;gap:9px;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px;background:#133e35;border-radius:14px;color:#fff;font-variant-numeric:tabular-nums}
+.eco-planner .scenario-summary>span {font-size:13px;color:#d9f5e6;overflow-wrap:anywhere}
+.eco-planner .scenario-summary b {display:block;font-size:17px;color:white}
+.eco-planner .scenario-summary p {grid-column:1/-1;color:white;font-size:14px}
+.eco-planner .flow-note {font-size:14px;line-height:1.45;color:#365448}
+.eco-planner .scenario-bubble {border-radius:16px 16px 16px 3px;background:white;padding:14px;border:1px solid #94bfab}
+.eco-planner .scenario-warning {background:#fff0c4;color:#693708!important;border-radius:8px;padding:8px}
+.eco-planner :is(button,select) {overflow-wrap:anywhere;max-width:100%;min-width:0}
+@media(max-width:560px){.eco-planner .scenario-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.eco-planner .flow-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.eco-next-meeting {display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:14px 18px;border:1px solid #bcdcca;border-inline-start:5px solid #207952;border-radius:14px;background:#eff9f2;color:#133d32;margin-block:12px}
+.eco-next-meeting[hidden] {display:none}
+.eco-next-meeting>div {flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.eco-next-meeting small {display:block;margin-top:4px;font-size:14px}
+.eco-next-meeting button {min-height:44px;flex:0 1 auto}

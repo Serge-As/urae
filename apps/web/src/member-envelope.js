@@ -58,7 +58,7 @@ export function reviewEnvelope(amount,lines,values){
   return {left,changes};
 }
 
-export function openEnvelope({name,meeting,focus,tx:t,fmt,load,isCurrent,prepare,notify}){
+export function openEnvelope({name,meeting,focus,proposal,tx:t,fmt,load,isCurrent,prepare,notify}){
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
   const button=(text,fn,cls='secondary')=>{const b=el('button',text,cls);b.type='button';b.onclick=fn;return b;};
   document.getElementById('ecoMemberEnvelope')?.close();
@@ -139,6 +139,16 @@ export function openEnvelope({name,meeting,focus,tx:t,fmt,load,isCurrent,prepare
       }catch{if(alive())receipt.textContent=t('Vérifiez la feuille avant de reprendre.','Check the sheet before continuing.');}
     };
     body.append(label,tools,note,table,el('p',t('Priorités propose d’abord les arriérés de tontine, puis le remboursement, le tour et les habitudes. Habitudes utilise jusqu’à trois séances passées. Vous pouvez tout modifier ou laisser un reste. Seul le ✓ de chaque cellule valide une saisie.','Priorities suggests rotation arrears, repayment, the current turn and usual contributions. Usual amounts uses up to three previous meetings. Adjust any line or leave some cash unallocated. Only ✓ on each cell records an entry.'),'hint'),foot);
+    if(proposal){
+      amount.value=String(proposal.total);
+      const wanted=new Map(proposal.entries.map(x=>[x.rubricId,x.amount]));
+      for(const [i,line] of lines.entries()){
+        if(!line.blocked&&wanted.has(line.id)){fields[i].input.value=String(wanted.get(line.id));wanted.delete(line.id)}
+      }
+      note.textContent=t('Prévision à vérifier avec le membre. Les montants sont ajoutés aux saisies déjà présentes.','Check this plan with the member. Amounts are added to existing entries.')+
+        (wanted.size?t(' Certaines rubriques sont indisponibles. Contrôlez le reste à affecter.',' Some categories are unavailable. Check the unallocated balance.'):'');
+      if(proposal.claim)action.textContent=t('Signaler l’examen et préparer','Mark reviewed and prepare');
+    }
     refresh();if(focus==='amount')amount.focus({preventScroll:true});
   };
   render().catch(()=>{if(alive())info.textContent=t('Situation indisponible. Conservez vos saisies actuelles.','Position unavailable. Keep your current entries.');});
