@@ -29,3 +29,5 @@ Après le déploiement 47132669, trois passages de qualification séparée ont r
 La reprise de connexion et les intentions financières conservent un propriétaire unique. La lecture du reçu de préparation se fait en parallèle de ce traitement. Contrôle offline-authenticated-shell relancé.
 
 Ordre de démarrage du 31 décembre. La préparation est observée à partir de la promesse d’enregistrement du service worker, après la mise en route normale. Le préchargement respecte l’ordre des protections de champ, de la voix et du programme principal. Le contrôle de disponibilité ne lance pas une seconde inscription.
+
+31 décembre • WebKit a montré que le menu changeait de hauteur au cours du clic sur Marketplace. Le correctif garde les raccourcis du groupe et le contrôleur existant. Les essais du clic différé réussissent sur WebKit et Chromium avec la barre verticale puis horizontale. 33 contrôles locaux ciblés réussis. Ne déduire aucune acceptation de terrain. Vérifier le SHA et le cache navigation-20261231 sur le site.
