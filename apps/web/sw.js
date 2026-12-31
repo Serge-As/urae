@@ -1,6 +1,7 @@
 // A new cache identity is mandatory, even for a patch-level app release.
-const CACHE = 'eco-system-v15245-reprise-20261231';
-const PREVIOUS_CACHE = 'eco-system-v15245-jalons-20261230';
+const CACHE = 'eco-system-v15245-navigation-20261231';
+const PREVIOUS_CACHE = 'eco-system-v15245-reprise-20261231';
+const PRIOR_JALONS_CACHE = 'eco-system-v15245-jalons-20261230';
 const PRIOR_MEETINGS_CACHE = 'eco-system-v15245-seances-inspecteur-20261205';
 const PRIOR_FISCALIBRE_CACHE = 'eco-system-v15245-fiscalibre-host-20261102';
 const PRIOR_COQUE_PREVIEW_CACHE = 'eco-system-v15245-canopee-rubriques-20261124-coque';
@@ -41,7 +42,7 @@ const RELEASE_READY = '/__eco_release_ready__';
 const INSTALL_MANIFEST = '/__eco_install_manifest__';
 const VOICE_CACHE = 'eco-voice-fr022-v1';
 const PROTECTED_CACHES = new Set([
-  CACHE, PREVIOUS_CACHE, PRIOR_MEETINGS_CACHE, PRIOR_FISCALIBRE_CACHE, PRIOR_COQUE_PREVIEW_CACHE, PRIOR_RUBRIC_PREVIEW_CACHE, PRIOR_AUDIT_CACHE,
+  CACHE, PREVIOUS_CACHE, PRIOR_JALONS_CACHE, PRIOR_MEETINGS_CACHE, PRIOR_FISCALIBRE_CACHE, PRIOR_COQUE_PREVIEW_CACHE, PRIOR_RUBRIC_PREVIEW_CACHE, PRIOR_AUDIT_CACHE,
   PRIOR_CANOPEE_CACHE, PRIOR_PROGRAMME_CACHE, PRIOR_DOCUMENT_CACHE, PRIOR_COMMON_CACHE, PRIOR_REVIEW_CACHE,
   PRIOR_PRODUCTIVE_CACHE, PRIOR_FINANCIAL_CACHE, PRIOR_TEMPORAL_PILOTS_CACHE, PRIOR_BUSINESS_CACHE,
   PRIOR_GROUPS_CACHE, PRIOR_CARE_CACHE, PRIOR_NOTIFICATION_CACHE, PRIOR_PERSONAL_COMMERCE_CACHE,
@@ -302,7 +303,7 @@ self.addEventListener('activate', event => {
     // Keep one known previous coherent release for operator rollback/recovery.
     // Never delete the immediately previous cache during the same activation.
     for (const name of names) {
-      if (name.startsWith('eco-system-') && name !== CACHE && name !== PREVIOUS_CACHE && name !== PRIOR_FISCALIBRE_CACHE && name !== PRIOR_COQUE_PREVIEW_CACHE && name !== PRIOR_RUBRIC_PREVIEW_CACHE && name !== PRIOR_AUDIT_CACHE && name !== PRIOR_CANOPEE_CACHE && name !== PRIOR_PROGRAMME_CACHE && name !== PRIOR_DOCUMENT_CACHE && name !== PRIOR_COMMON_CACHE && name !== PRIOR_REVIEW_CACHE && name !== PRIOR_PRODUCTIVE_CACHE && name !== PRIOR_FINANCIAL_CACHE && name !== PRIOR_TEMPORAL_PILOTS_CACHE && name !== PRIOR_BUSINESS_CACHE && name !== PRIOR_GROUPS_CACHE && name !== PRIOR_CARE_CACHE && name !== PRIOR_NOTIFICATION_CACHE && name !== PRIOR_PERSONAL_COMMERCE_CACHE && name !== PRIOR_COMMERCIAL_CACHE && name !== PRIOR_ASSISTANT_CACHE && name !== PRIOR_PERSONAL_COCKPIT_CACHE && name !== PRIOR_RESOURCE_CACHE && name !== PRIOR_REHEARSAL_CACHE && name !== PRIOR_STABLE_NAVIGATION_CACHE && name !== PRIOR_NAVIGATION_RELEASE_CACHE && name !== PRIOR_NAVIGATION_CACHE && name !== PRIOR_WORKSPACE_CACHE && name !== PRIOR_REDESIGN_CACHE && name !== PRIOR_COCKPIT_CACHE && name !== LEGACY_RECOVERY_CACHE && name !== INSTALLED_RECOVERY_CACHE && name !== PRIOR_SOURCE_RECOVERY_CACHE && name !== PRIOR_CONVERGENCE_CACHE) {
+      if (name.startsWith('eco-system-') && name !== CACHE && name !== PREVIOUS_CACHE && name !== PRIOR_JALONS_CACHE && name !== PRIOR_FISCALIBRE_CACHE && name !== PRIOR_COQUE_PREVIEW_CACHE && name !== PRIOR_RUBRIC_PREVIEW_CACHE && name !== PRIOR_AUDIT_CACHE && name !== PRIOR_CANOPEE_CACHE && name !== PRIOR_PROGRAMME_CACHE && name !== PRIOR_DOCUMENT_CACHE && name !== PRIOR_COMMON_CACHE && name !== PRIOR_REVIEW_CACHE && name !== PRIOR_PRODUCTIVE_CACHE && name !== PRIOR_FINANCIAL_CACHE && name !== PRIOR_TEMPORAL_PILOTS_CACHE && name !== PRIOR_BUSINESS_CACHE && name !== PRIOR_GROUPS_CACHE && name !== PRIOR_CARE_CACHE && name !== PRIOR_NOTIFICATION_CACHE && name !== PRIOR_PERSONAL_COMMERCE_CACHE && name !== PRIOR_COMMERCIAL_CACHE && name !== PRIOR_ASSISTANT_CACHE && name !== PRIOR_PERSONAL_COCKPIT_CACHE && name !== PRIOR_RESOURCE_CACHE && name !== PRIOR_REHEARSAL_CACHE && name !== PRIOR_STABLE_NAVIGATION_CACHE && name !== PRIOR_NAVIGATION_RELEASE_CACHE && name !== PRIOR_NAVIGATION_CACHE && name !== PRIOR_WORKSPACE_CACHE && name !== PRIOR_REDESIGN_CACHE && name !== PRIOR_COCKPIT_CACHE && name !== LEGACY_RECOVERY_CACHE && name !== INSTALLED_RECOVERY_CACHE && name !== PRIOR_SOURCE_RECOVERY_CACHE && name !== PRIOR_CONVERGENCE_CACHE) {
         try { await caches.delete(name); } catch (_) {}
       }
     }

@@ -93,3 +93,37 @@ test('Entrée, assistance, Eco Relay, préparation et brouillon hors ligne de l�
  await expect(form.locator('[name=text]')).toHaveValue('Demande pendant la coupure');
  await context.setOffline(false);
 });
+
+test('Les raccourcis du groupe ne décalent pas la destination pendant le clic, sur ordinateur et mobile',async({page})=>{
+ test.setTimeout(65000);
+ // Same compiled controller and API paths, with deterministic delivery of the delayed rubric response.
+ await page.route('**/menu-replay',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+ <style>#mainNav{width:270px;height:230px;overflow:auto;overflow-anchor:none}button{display:block;width:156px;height:43px;flex:none}button[hidden]{display:none}nav.row{display:flex;height:82px!important}</style>
+ <select id="activeGroupSelect"><option value="demo">Groupe</option></select>
+ <nav id="mainNav">${'<button>Groupe</button>'.repeat(9)}<button class="nav-btn" data-view="tontines">Tontines</button><span></span>
+ <button data-view="ecosystem">Communautés</button><button data-module-open="MARKETPLACE.CORE">Marketplace</button>
+ ${'<button>Suite</button>'.repeat(6)}</nav><div id="view-operations"><div class="page-head"></div></div>`}));
+ await page.route('**/groups/demo/me',route=>route.fulfill({json:{isManager:true}}));
+ let release;
+ await page.route('**/groups/demo/rubrics',async route=>{await new Promise(resolve=>{release=resolve});await route.fulfill({json:[{name:'Prêts'},{name:'Épargne'},{name:'Assistances'}]})});
+ for(const horizontal of [false,true]){
+   release=undefined;
+   await page.goto(target+'/menu-replay');
+   await page.evaluate(async horizontal=>{
+     const b=document.querySelector('[data-module-open]');
+     document.getElementById('mainNav').classList.toggle('row',horizontal);
+     b.onclick=()=>b.setAttribute('data-destination','boutiques');
+     (await import('/src/contextual-group-ui.js')).mountContextualGroupUI();
+     b.scrollIntoView({inline:'center',block:'center',behavior:'instant'});
+   },horizontal);
+   await expect.poll(()=>typeof release).toBe('function');
+   const book=page.locator('[data-module-open]'),p=await book.boundingBox();
+   await page.mouse.move(p.x+p.width/2,p.y+p.height/2);
+   await page.mouse.down();release();
+   await expect(page.locator('#contextLoansNav')).toBeVisible();
+   await page.mouse.up();
+   const q=await book.boundingBox();
+   expect(Math.abs(p.x-q.x)+Math.abs(p.y-q.y)).toBeLessThan(2);
+   await expect(book).toHaveAttribute('data-destination','boutiques');
+ }
+});
