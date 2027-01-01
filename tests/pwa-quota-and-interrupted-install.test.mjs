@@ -150,3 +150,20 @@ test('QuotaExceededError prunes only obsolete eco-system caches and preserves pr
   assert.equal(h.stores.has(voiceCache), true);
   assert.equal(h.stores.has(foreignCache), true);
 });
+
+test('Mise à jour faible débit · réutiliser seulement les scripts et styles dont les octets correspondent', async()=>{
+ const src=await readFile('.build/sw.js','utf8'),prev=src.match(/const PREVIOUS_CACHE = '([^']+)'/)?.[1];
+ const h=buildCacheHarness({});let p;
+ runSw(src,h).get('install')({waitUntil:value=>{p=value}});await p;
+ const current=src.match(/const CACHE = '([^']+)'/)?.[1];
+ const copy=new Map(h.stores.get(current));copy.set('/__eco_release_ready__',new Response(JSON.stringify({cache:prev})));
+ const scripts=[...copy.keys()].filter(s=>s.includes('.js')&&!s.includes('manifest'));
+ assert.ok(scripts.length>5);
+ copy.set(scripts[1],new Response('corrupted',{headers:{'content-type':'text/javascript'}}));
+ const upgrade=buildCacheHarness({initialStores:new Map([[prev,copy]])});
+ runSw(src,upgrade).get('install')({waitUntil:value=>{p=value}});await p;
+ assert.ok(upgrade.fetchedPaths.includes(scripts[1]));
+ assert.ok(upgrade.fetchedPaths.includes('/'));
+ assert.ok(scripts.filter(s=>!upgrade.fetchedPaths.includes(s)).length>10);
+ assert.ok(upgrade.stores.get(current).has('/__eco_release_ready__'));
+});

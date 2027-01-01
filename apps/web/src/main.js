@@ -1521,7 +1521,17 @@ const scheduleFinancialOutboxRecovery=detail=>{
       console.info('Targeted financial Outbox retry deferred until a real connectivity event',error);
     }
   };
+  // Start immediately once the durable intention exists. Only a transfer
+  // already in flight needs a single wake-up in case its drain missed us.
+  if(!onlineResumePromise){void run();return;}
+  const active=onlineResumePromise;
   const timer=setTimeout(run,850);financialRetryTimers.set(key,timer);
+  const follow=()=>{
+    if(financialRetryTimers.get(key)!==timer)return;
+    clearTimeout(timer);financialRetryTimers.delete(key);
+    if(navigator.onLine!==false&&cellHasPendingLocal(detail))void run();
+  };
+  void active.then(follow,follow);
 };
 
 let financialSnapshotTimer=0,financialSnapshotBusy=false,financialSnapshotPrimed=false,financialSnapshotGroup='';
@@ -1559,9 +1569,32 @@ const ensureFinancialSnapshotPolling=()=>{
 
 let financialWorkUI;
 const financialLocalSubmissions=new Map();
-const ensureFinancialWorkUI=()=>financialWorkUI??=createFinancialWorkUI({app,tx,notify:toast,resume:()=>resumeOnline(),isLiveConnected:()=>liveChannelConnected,
+const ensureFinancialWorkUI=()=>financialWorkUI??=createFinancialWorkUI({app,tx,isManager,activeMeeting,memberList:()=>activeFinancialMembers(),
+  meetingTitle:id=>{const meeting=meetings.find(m=>m.id===id);return meeting?meetingLabel(meeting):id;},
+  publicationDrafts:(root,meetingId,membershipId)=>{
+    if(!root||!isManager())return [];
+    const rows=[],scope=dashboardScope();
+    for(const holder of root.querySelectorAll('.matrix-cell-entry')){
+      const {membershipId:id,rubricId}=holder.dataset;
+      if(holder.dataset.meetingId!==meetingId||membershipId&&id!==membershipId||holder.dataset.submitting==='1')continue;
+      const key=financialCellKey(id,rubricId,meetingId),value=financialCellDrafts.get(key);
+      if(!String(value??'').trim())continue;
+      const version=exactCellVersion(id,rubricId,meetingId),selector=financialLiveSelector({membershipId:id,meetingId,rubricId});
+      const caption=[members.find(m=>m.id===id)?.displayName,rubrics.find(r=>r.id===rubricId)?.name,fmt(Number(value))].join(' · ');
+      rows.push({caption,save:async()=>{
+        const cell=root.querySelector(selector),button=cell?.querySelector('.cell-validate');
+        const valid=()=>scope===dashboardScope()&&isManager()&&!!button&&!button.disabled&&!button.classList.contains('remote-ack')&&
+          !cell.dataset.memberReviewBlocked&&!priorityUI.blocked(cell)&&financialCellDrafts.get(key)===value&&
+          cell.querySelector('.cell-target-input')?.value===value&&exactCellVersion(id,rubricId,meetingId)===version;
+        if(!valid())return false;
+        await submitFinancialCellElement(button,valid);
+        return scope===dashboardScope()&&!financialCellDrafts.has(key)&&!cell.classList.contains('is-failed');
+      }});
+    }
+    return rows;
+  },notify:toast,resume:()=>resumeOnline(),isLiveConnected:()=>liveChannelConnected,
   waitForEntries:async(meetingId,membershipId)=>{
-    const scope=dashboardScope(),matches=x=>x.meetingId===meetingId&&x.membershipId===membershipId;
+    const scope=dashboardScope(),matches=x=>x.meetingId===meetingId&&(!membershipId||x.membershipId===membershipId);
     await Promise.all([...financialLocalSubmissions.values()].filter(matches).map(x=>x.done));
     if(scope!==dashboardScope()||navigator.onLine===false)return;
     // The local write may have completed while the transport is still waiting
@@ -1882,6 +1915,7 @@ const makeFinancialEntryCell=({member,rubric,meetingId,editable=true})=>{
         return;
       }
       if(priorityUI.blocked(holder))return;
+      if(navigator.onLine!==false)void app.warmFinancialClock?.();
       sendSignal('CELL_FOCUS');announceDraft();loadEntryPosition();
     });
     input.addEventListener('input',()=>{saveFinancialCellDraft(persistentCellKey,input.value);mirrorDraft(member.id,rubric.id,meetingId,input.value,input);announceDraft();if(!typingActive||Date.now()-lastTypingSignal>=1000){typingActive=true;lastTypingSignal=Date.now();sendSignal('TYPING');}if(typingTimer)clearTimeout(typingTimer);typingTimer=setTimeout(stopTyping,2500);});
@@ -3446,9 +3480,20 @@ window.addEventListener('eco:live-signal',event=>{
       paintRemoteFinancialDraft(cell,key);
     }
 });
+const renderPublishedMemberCell=(e,p,sourceActorId)=>{
+      // A member sees the committed total without the manager review controls.
+      if(e.targetUserId!==app.currentActor()||!members.some(m=>m.id===p.membershipId&&m.userId===app.currentActor()&&m.status==='active'))return;
+      if(applyRemoteFinancialProjection({...p,actorId:sourceActorId,at:e.at})){
+        const label=rubrics.find(x=>x.id===p.rubricId);
+        toast((label?rubricCaption(label):tx('Votre fiche','Your sheet'))+' · '+fmt(p.newAmount));
+        window.dispatchEvent(new CustomEvent('eco:financial-data-changed',{detail:{...p,soft:true,amount:exactCellAmount(p.membershipId,p.rubricId,p.meetingId)}}));
+      }
+      return;
+};
 let liveLedgerRefreshTimer=0;
 window.addEventListener('eco:financial-live-update',event=>{
     const e=event instanceof CustomEvent?event.detail:undefined,p=e?.payload??{},sourceActorId=String(p.actorId??e?.actorId??''),sameActor=Boolean(sourceActorId)&&sourceActorId===String(app.currentActor?.()??'');
+    if(e?.type==='FINANCIAL_CELL_PROJECTION')return renderPublishedMemberCell(e,p,sourceActorId);
     if(p.decision){resolveFinancialReviewProjection({...p,groupId:app.activeGroup(),actorId:sourceActorId});applyRemotePeerReviewEvent(p,sourceActorId);return;}
     if(p.meetingId&&p.membershipId&&p.rubricId){
       // Another browser/device may use the same account. It must converge too.
@@ -4427,7 +4472,8 @@ const scheduleConnectivityRecovery=(event,immediate=false)=>{
     connectivityRecoveryTimer=setTimeout(()=>{connectivityRecoveryTimer=0;eventDrivenConnectivityRecovery(event);},400);
 };
 let refreshInstallationStatus=()=>{};
-window.addEventListener('online',()=>{app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});void refreshInstallationStatus();});
+let resumeOfflineSetup=()=>{};
+window.addEventListener('online',()=>{resumeOfflineSetup();app.forceTransportRetry?.();networkRecoveryNeeded=true;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}void resumeOnline({relayFerry:true});void refreshInstallationStatus();});
 window.addEventListener('eco:transport-retry-ready',eventDrivenConnectivityRecovery);
 window.addEventListener('offline',()=>{networkRecoveryNeeded=true;offlineConfrontationDeferred=false;if(connectivityRecoveryTimer){clearTimeout(connectivityRecoveryTimer);connectivityRecoveryTimer=0;}persistNavState(captureNavState());renderConnectivity();void refreshInstallationStatus();});
 window.addEventListener('pageshow',event=>scheduleConnectivityRecovery(event));
@@ -4529,7 +4575,7 @@ async function ensureCurrentServiceWorker(){
         }catch{}
         // Never reload a live session because a worker changed. On old Android,
         // a forced reload during loss of network can destroy the usable cached page.
-        if(navigator.onLine)setTimeout(()=>{try{reg.update();}catch{}},5000);
+        if(navigator.onLine&&reg.active&&!reg.installing&&!reg.waiting)setTimeout(()=>{try{reg.update().catch(()=>{});}catch{}},5000);
     }catch{}
     })();
     if(!installationAttached){installationAttached=true;watchOfflineInstallation();}
@@ -4779,7 +4825,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-reglements-20270101';
+  const key='eco-system-v15245-campagnes-20270101';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;
@@ -4790,9 +4836,15 @@ function watchOfflineInstallation(){
   if(!('serviceWorker' in navigator)||!('caches' in window)){
     show(tx('Mode hors ligne indisponible dans ce navigateur.','Offline mode unavailable in this browser.'));return;
   }
-  let ready=false,epoch=0,watched;
+  let ready=false,epoch=0,watched,autoRetries=0,timer=0,resuming=false;
   const pending=()=>show(navigator.onLine?tx('Préparation hors ligne en cours. Gardez cette page ouverte.','Preparing offline access. Keep this page open.'):tx('Préparation interrompue. Les copies déjà présentes sont conservées.','Offline setup interrupted. Existing copies are preserved.'),!navigator.onLine);
-  const stopped=()=>{if(!ready)show(tx('Installation incomplète. Conservez les données du navigateur et reprenez avec Internet.','Installation incomplete. Keep browser data and resume online.'),true);};
+  const schedule=()=>{
+    if(ready||timer||autoRetries>=2||!navigator.onLine||document.hidden)return;
+    timer=setTimeout(()=>{
+      timer=0;if(!ready&&navigator.onLine&&!document.hidden&&!resuming){autoRetries++;void resumeInstallation();}
+    },autoRetries?24000:6500);
+  };
+  const stopped=()=>{if(!ready)schedule();if(!ready)show(tx('Installation incomplète. Conservez les données du navigateur et reprenez avec Internet.','Installation incomplete. Keep browser data and resume online.'),true);};
   const check=async()=>{
     const turn=++epoch;
     try{
@@ -4824,16 +4876,21 @@ function watchOfflineInstallation(){
   refreshInstallationStatus=check;
   for(const b of retry){
     b.textContent=tx('Reprendre la préparation','Resume setup');
-    b.onclick=async()=>{
+    b.onclick=()=>{autoRetries=0;void resumeInstallation()};
+  }
+  async function resumeInstallation(){
+      if(ready||resuming)return;
+      clearTimeout(timer);timer=0;
       if(!navigator.onLine){stopped();return;}
-      pending();
+      resuming=true;pending();
       try{
         const reg=await navigator.serviceWorker.getRegistration('/');
         if(reg){observe(reg);if(!reg.installing)await reg.update();void check();}
         else{swRegistrationPromise=null;await ensureCurrentServiceWorker();observe(await navigator.serviceWorker.getRegistration('/'));}
-      }catch{stopped();}
-    };
+      }catch{stopped();}finally{resuming=false;}
   }
+  resumeOfflineSetup=()=>{if(!ready&&!watched?.installing){autoRetries=0;schedule();}};
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!ready&&!watched?.installing)schedule();});
   pending();
   swRegistrationPromise.then(()=>navigator.serviceWorker.getRegistration('/')).then(observe).catch(stopped);
 }

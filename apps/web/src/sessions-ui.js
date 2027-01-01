@@ -227,8 +227,8 @@ export function mountSessionsUI({app,getGroups,getMembers,getMeetings,getRubrics
       intelDetails.addEventListener('toggle',()=>{if(intelDetails.open)void loadIntel();});
       section.append(intelDetails);
 
-      const finish=card(t('Fin de séance · rapprocher puis diffuser','End of session · reconcile then distribute'),'panel session-finish-panel');
-      finish.append(el('p',t('Étape 1 : les gestionnaires confrontent uniquement les différences. Étape 2 : après accord, la diffusion aux membres est une action séparée pour éviter une erreur.','Step 1: managers compare differences only. Step 2: after agreement, member distribution is a separate action to prevent mistakes.'),'hint'));
+      const finish=card(t('Rapprochement et publication','Reconciliation and publication'),'panel session-finish-panel');
+      finish.append(el('p',t('Comparez les écarts si nécessaire. Chaque gestionnaire peut publier les données enregistrées à tout moment. Les réserves restent ouvertes.','Compare differences if needed. Any manager can publish recorded data at any time. Reservations stay open.'),'hint'));
       const consensusDetails=el('details',undefined,'panel session-lazy-details session-consensus-details');
       consensusDetails.append(el('summary',t('Confrontation & réserves entre gestionnaires','Manager reconciliation & reserves')));
       let consensusLoaded=false;

@@ -1,5 +1,5 @@
 import {CellPriorities,addressOf} from './cell-priority.js';
-import {FinancialWorkCoordinator,deliverFinancialBundle,type FinancialWorkStorage} from './financial-work.js';
+import {FinancialWorkCoordinator,deliverFinancialBundle,type FinancialWorkStorage,type Bundle} from './financial-work.js';
 import type {D1DatabaseLike} from '../../../packages/repositories/src/index.js';
 type LivePayload=Record<string,string|number|boolean|null>;
 export interface GroupLiveEvent {seq:number;id:string;type:string;at:string;actorId:string;idempotencyKey:string;targetUserId?:string;managerOnly?:boolean;streamGeneration?:string;payload:LivePayload;}
@@ -103,6 +103,7 @@ export class GroupLiveHub{
   }
   private async publish(input:Record<string,unknown>):Promise<GroupLiveEvent>{
     const type=String(input.type??'');if(!allowedTypes.has(type))throw new Error('LIVE_EVENT_TYPE_NOT_ALLOWED');
+    if(type==='FINANCIAL_CELL_PROJECTION'&&(!input.targetUserId||String(input.targetUserId).length>200))throw Error('LIVE_PRIVATE_TARGET_REQUIRED');
     const idempotencyKey=String(input.idempotencyKey??'').trim();if(!idempotencyKey||idempotencyKey.length>200)throw new Error('LIVE_IDEMPOTENCY_REQUIRED');
     const idemKey='idem:'+idempotencyKey,existingSeq=await this.state.storage.get<number>(idemKey);
     if(existingSeq){const existing=await this.state.storage.get<GroupLiveEvent>('event:'+String(existingSeq).padStart(12,'0'));if(existing)return existing;}
@@ -153,7 +154,7 @@ export class GroupLiveHub{
     }
     if(request.method==='GET'&&url.pathname.endsWith('/events'))return json(await this.eventPage(Number(url.searchParams.get('after')??0),Number(url.searchParams.get('limit')??100),url.searchParams.get('userId')??undefined,url.searchParams.get('manager')==='1'));
     if(request.method==='GET'&&url.pathname.endsWith('/signals')){const rows=await this.signals(Number(url.searchParams.get('afterAt')??0),url.searchParams.get('actorId')??undefined);return json({signals:rows,latestAt:rows.reduce((n,x)=>Math.max(n,Date.parse(x.at)||0),Number(url.searchParams.get('afterAt')??0)),ephemeral:true,ttlMs:12000});}
-    if(request.method==='POST'&&url.pathname.endsWith('/publish')){
+    if(request.method==='POST'&&url.pathname.endsWith('/publish')&&!url.pathname.includes('/financial-work/')){
       try{const input=await request.json() as Record<string,unknown>;return json({event:await this.serial(()=>this.publish(input))},201);}catch(e){return json({error:e instanceof Error?e.message:'LIVE_ERROR'},400);}
     }
     if(request.method==='POST'&&url.pathname.endsWith('/signal')){
@@ -164,10 +165,31 @@ export class GroupLiveHub{
       try{
         const action=url.pathname.split('/').pop(),input=request.method==='GET'?Object.fromEntries(url.searchParams):await request.json() as Record<string,unknown>;
         return await this.serial(async()=>{
-          if(action==='context')return json({context:await this.work.context(safeWork(input.meetingId))});
+          if(action==='context')return json({supportsPublication:true,context:await this.work.context(safeWork(input.meetingId))});
           if(action==='mode'){
-            const result=await this.work.choose(input as any);
-            await this.publish({type:'WORK_MODE_CHANGED',actorId:input.actorId,idempotencyKey:'mode:'+result.context.workSessionId+':'+result.context.modeVersion,payload:{meetingId:result.context.meetingId,mode:result.context.mode,modeVersion:result.context.modeVersion,workSessionId:result.context.workSessionId,paused:false}});return json(result);
+            const result=await this.work.choose({...input,distribution:input.distribution??'SYNTHESIS'} as any);
+            await this.publish({type:'WORK_MODE_CHANGED',managerOnly:true,actorId:input.actorId,idempotencyKey:'mode:'+result.context.workSessionId+':'+result.context.modeVersion,payload:{meetingId:result.context.meetingId,mode:result.context.mode,distribution:result.context.distribution??'SYNTHESIS',modeVersion:result.context.modeVersion,workSessionId:result.context.workSessionId,paused:false}});return json(result);
+          }
+          if(action==='pending'||action==='publish'){
+            const meetingId=safeWork(input.meetingId),actorId=safeWork(input.actorId);
+            const membershipId=safeWork(input.membershipId);
+            if(!meetingId||!actorId||(!membershipId&&action==='publish'&&input.all!==true))throw Error('PUBLICATION_SCOPE_REQUIRED');
+            const records=await this.work.pending(safeWork(input.tenantId),safeWork(input.groupId),meetingId,membershipId||undefined);
+            if(action==='pending')return json({items:records.map(b=>({membershipId:b.membershipId,revision:b.revision,lines:b.rubricIds.length,at:b.lastCommittedAt}))});
+            const published:string[]=[],failed:string[]=[];
+            for(const b of records){
+              if(input.revision&&input.revision!==b.revision)throw Error('PUBLICATION_CHANGED');
+              try{
+                const release={...b,publishedBy:actorId,partial:false};
+                await this.work.sealPublication(release);
+                await this.deliver(release);
+                published.push(b.membershipId);
+              }catch(e){
+                if(membershipId)throw e;
+                failed.push(b.membershipId);
+              }
+            }
+            return json({published,failed});
           }
           if(action==='activity'){const result=await this.work.activity(input as any);if(result.proposeReunion)this.broadcastSignal({id:crypto.randomUUID(),type:'WORK_MODE_PROPOSAL',actorId:'server',at:new Date().toISOString(),payload:{meetingId:safeWork(input.meetingId),activeManagers:result.activeManagers}});return json(result);}
           if(action==='operation')return json(await this.work.operation(input as any));
@@ -216,15 +238,24 @@ export class GroupLiveHub{
   }
   async webSocketClose(ws:WebSocket,code:number,reason:string){try{ws.close(code,reason);}catch{}}
   async webSocketError(ws:WebSocket){try{ws.close(1011,'live-error');}catch{}}
-  async alarm(){
+  private async deliver(b:Bundle){
     const db=((this.env??{}) as {DB?:D1DatabaseLike}).DB;
+    if(!db)throw Error('NOTIFICATION_DATABASE_UNAVAILABLE');
+    const {lines,...result}=await deliverFinancialBundle(db,b);
+    const key='bundle:'+result.bundleId+':v'+result.bundleVersion;
+    if(b.manual)for(const [i,line] of lines.entries()){
+      await this.publish({type:'FINANCIAL_CELL_PROJECTION',actorId:b.publishedBy,targetUserId:result.userId,
+        idempotencyKey:key+':cell:'+i,payload:{meetingId:b.meetingId,membershipId:b.membershipId,rubricId:line.rubricId,
+        newAmount:Math.abs(line.current),cellVersion:line.cellVersion,currency:'XAF',operationType:'MEMBER_PUBLICATION'}});
+    }
+    await this.publish({type:'MEMBER_BUNDLE_READY',actorId:'server',targetUserId:result.userId,idempotencyKey:key,payload:result});
+    await this.work.delivered(b);
+  }
+  async alarm(){
     await this.serial(async()=>{
       for(const b of await this.work.due()){
         try{
-          if(!db)throw Error('NOTIFICATION_DATABASE_UNAVAILABLE');
-          const result=await deliverFinancialBundle(db,b);
-          await this.publish({type:'MEMBER_BUNDLE_READY',actorId:'server',targetUserId:result.userId,idempotencyKey:'bundle:'+result.bundleId+':v'+result.bundleVersion,payload:result});
-          await this.work.delivered(b);
+          await this.deliver(b);
         }catch{await this.work.deliveryFailed(b);}
       }
       await this.work.schedule();

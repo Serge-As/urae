@@ -541,15 +541,38 @@ export class LedgerService {
 
   async receiptPositions(tenantId:Id,groupId:Id,asOf=now()):Promise<Array<ContributionReceipt & {netAmount:number}>>{
     const cutoff=Date.parse(asOf);if(!Number.isFinite(cutoff))throw Error('INVALID_STATEMENT_DATE');
-    const entries=(await this.repo.listLedgerEntries(tenantId,groupId)).filter(e=>Date.parse(e.createdAt)<=cutoff);
-    const accounts=await this.repo.listLedgerAccounts(tenantId,groupId);
-    const receipts=(await this.repo.listContributionReceipts(tenantId,groupId)).filter(r=>Date.parse(r.receivedAt)<=cutoff);
-    return receipts.map(receipt=>{
-      if(!entries.some(e=>e.id===receipt.ledgerEntryId))throw Error('RECEIPT_LEDGER_INCONSISTENT');
-      const linked=new Set([receipt.ledgerEntryId]);
-      let previous=-1;while(previous!==linked.size){previous=linked.size;for(const e of entries)if(e.reversalOfEntryId&&linked.has(e.reversalOfEntryId))linked.add(e.id);}
-      const cashIds=new Set(accounts.filter(a=>a.code==='CASH'&&a.currency===receipt.amount.currency).map(a=>a.id));
-      let netAmount=0;for(const e of entries)if(linked.has(e.id))for(const line of e.lines)if(cashIds.has(line.accountId))netAmount+=line.debit-line.credit;
+    const [allEntries,accounts,allReceipts]=await Promise.all([
+      this.repo.listLedgerEntries(tenantId,groupId),this.repo.listLedgerAccounts(tenantId,groupId),
+      this.repo.listContributionReceipts(tenantId,groupId)
+    ]);
+    // Index once per consistent projection. Walk only the reversals of this
+    // receipt, including reversals of reversals, in original journal order.
+    const entries=allEntries.filter(e=>Date.parse(e.createdAt)<=cutoff);
+    const byId=new Map<Id,number[]>(),children=new Map<Id,Id[]>(),cash=new Map<string,Set<Id>>();
+    for(const [i,e] of entries.entries()){
+      if(!byId.has(e.id))byId.set(e.id,[]);
+      byId.get(e.id)!.push(i);
+      if(e.reversalOfEntryId){
+        if(!children.has(e.reversalOfEntryId))children.set(e.reversalOfEntryId,[]);
+        children.get(e.reversalOfEntryId)!.push(e.id);
+      }
+    }
+    for(const a of accounts)if(a.code==='CASH'){
+      if(!cash.has(a.currency))cash.set(a.currency,new Set());
+      cash.get(a.currency)!.add(a.id);
+    }
+    return allReceipts.filter(r=>Date.parse(r.receivedAt)<=cutoff).map(receipt=>{
+      if(!byId.has(receipt.ledgerEntryId))throw Error('RECEIPT_LEDGER_INCONSISTENT');
+      const linked=new Set([receipt.ledgerEntryId]),positions:number[]=[];
+      for(const id of linked){
+        for(const i of byId.get(id)??[])positions.push(i);
+        for(const child of children.get(id)??[])linked.add(child);
+      }
+      const cashIds=cash.get(receipt.amount.currency);
+      let netAmount=0;
+      for(const i of positions.sort((a,b)=>a-b))for(const line of entries[i]!.lines){
+        if(cashIds?.has(line.accountId))netAmount+=line.debit-line.credit;
+      }
       return{...receipt,netAmount};
     });
   }
@@ -649,22 +672,26 @@ export class LedgerService {
     if(!input.idempotencyKey.trim())throw new Error('IDEMPOTENCY_KEY_REQUIRED');
     const ctx=this.kernel.context.get();
     await assertCanManageGroup(this.repo,ctx,input.tenantId,input.groupId);
-    const meeting=await this.repo.getMeeting(input.tenantId,input.groupId,input.meetingId);
+    const [meeting,membership,rubric]=await Promise.all([
+      this.repo.getMeeting(input.tenantId,input.groupId,input.meetingId),
+      this.repo.getMembership(input.tenantId,input.groupId,input.membershipId),
+      this.repo.getRubricDefinition(input.tenantId,input.groupId,input.rubricId)
+    ]);
     if(!meeting||meeting.status==='cancelled')throw new Error('MEETING_NOT_FOUND');
-    const membership=await this.repo.getMembership(input.tenantId,input.groupId,input.membershipId);
     if(!membership||membership.status!=='active')throw new Error('MEMBERSHIP_NOT_FOUND');
-    if(!(await this.repo.getRubricDefinition(input.tenantId,input.groupId,input.rubricId)))throw new Error('RUBRIC_NOT_FOUND');
-    const allPositions=await this.receiptPositions(input.tenantId,input.groupId);
+    if(!rubric)throw new Error('RUBRIC_NOT_FOUND');
+    const [allPositions,revision]=await Promise.all([
+      this.receiptPositions(input.tenantId,input.groupId),
+      this.repo.getFinancialCellRevision(input.tenantId,input.groupId,input.meetingId,input.membershipId,input.rubricId,input.currency??'XAF')
+    ]);
     const positions=allPositions
       .filter(r=>r.meetingId===input.meetingId&&r.membershipId===input.membershipId&&r.rubricId===input.rubricId&&r.netAmount!==0);
     const current=positions.reduce((n,r)=>n+r.netAmount,0);
-    const revision=await this.repo.getFinancialCellRevision(input.tenantId,input.groupId,input.meetingId,input.membershipId,input.rubricId,input.currency??'XAF');
     const currentVersion=revision?.version??0;
     if(input.expectedCurrentAmount!==undefined&&current!==input.expectedCurrentAmount)throw new Error('CELL_VALUE_CONFLICT');
     if(input.expectedCellVersion!==undefined&&currentVersion!==input.expectedCellVersion)throw new Error('CELL_VERSION_CONFLICT');
     if(current===input.targetAmount)return{status:'NO_CHANGE',previousAmount:current,newAmount:input.targetAmount,cellVersion:currentVersion};
     const reason=(input.reason??'').trim();
-    const rubric=await this.repo.getRubricDefinition(input.tenantId,input.groupId,input.rubricId);
     if(input.targetAmount>current&&rubric&&(rubric.activityPlan?.kind==='TONTINE'||String(rubric.facets?.custom?.systemKey??'')==='TONTINE'||/^tontine(?:\b|\d)/i.test(rubric.name))){
       const position=await new RubricKnowledgeService(this.repo,this.kernel).contributionPosition({...input,positions:allPositions,targetCash:input.targetAmount});
       if(position.applies&&!position.eligible)throw Error('TONTINE_NOT_PARTICIPATING');

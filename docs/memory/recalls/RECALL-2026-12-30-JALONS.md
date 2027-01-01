@@ -41,3 +41,7 @@ Cas à préserver dans Eco Vault. Exporter une Tontine Rotative avec champs facu
 
 ## 1er janvier · Règlement et feuille individuelle
 L’exigibilité du solde relève du règlement intérieur. Exemples de contrôle aux mois 3, 6 et 9. Le premier mois est celui de la date d’effet. Ne pas assimiler nombre de réunions et nombre de mois. Aucune dette ni saisie automatique à une date donnée. Préserver les deux feuilles et les pouvoirs de validation. Si une ligne est interrompue, relire le récapitulatif et reprendre les lignes restantes. Ne jamais rejouer la fiche entière. Les essais utilisent uniquement des données fictives. Revoir les parcours de groupe, d’enveloppe et de navigation avant chaque livraison.
+
+## 1er janvier 2027 · Publication et reprise
+
+Reprendre sur la branche de livraison après comparaison de la source et de /health. Une feuille conserve la même écriture après publication. Les gestionnaires peuvent publier sans accord, après saisie contrôlée ou plus tard. Tester la révision périmée et la non-diffusion aux tiers avant toute reprise. Pour les sites, vérifier les montants engagés et livrés séparément. Préserver les bons de retrait et les brouillons. Les délais doivent être mesurés à nouveau sur appareils physiques.

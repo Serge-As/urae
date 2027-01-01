@@ -1,3 +1,4 @@
+import {priceSites,promotionReport,type SalePlan} from './site-promotion.js';
 import {ecoOffer,orderOffer,deliveredOffer} from './eco-offer.js';
 import type {CaseRecord,EvidenceRecord,Id,Membership,WorkspaceRecord} from '../../contracts/src/index.js';
 import {makeId, hasManagerRole} from '../../contracts/src/index.js';
@@ -114,7 +115,7 @@ export class MarketService{
     return rows.filter(r=>r.data.marketKind==='MARKET_ORDER'&&r.data.buyerUserId===c.actorId).map(r=>this.buyerProjection(r as MarketRecord));
   }
   private buyerProjection(r:MarketRecord){
-    const fields=['marketKind','marketScopeId','buyerUserId','stockItemId','quantity','unitPrice','acceptedUnitPrice','acceptedTotal','currency','unit','variant','deliveryTerms','state','deliveredQuantity','returnedQuantity','cancelledQuantity','receivedQuantity','disputed'];
+    const fields=['marketKind','marketScopeId','promotionCode','promotionCity','promotionPoint','voucherRef','buyerUserId','stockItemId','quantity','unitPrice','acceptedUnitPrice','acceptedTotal','currency','unit','variant','deliveryTerms','state','deliveredQuantity','returnedQuantity','cancelledQuantity','receivedQuantity','disputed'];
     const data:WorkspaceRecord['data']={};for(const key of fields)if(r.data[key]!==undefined)data[key]=r.data[key]!;
     return{id:r.id,tenantId:r.tenantId,groupId:r.groupId,title:r.title,status:r.status,data,createdAt:r.createdAt,updatedAt:r.updatedAt};
   }
@@ -173,6 +174,7 @@ export class MarketService{
   async configureTemporalStock(scopeId:Id,itemId:Id,input:{kind:'NOW'|'DEAL'|'HARVEST'|'SERVICE';category:string;quality:string;locality:string;pickupPoint:string;pickupWindow:string;startsAt?:string;endsAt:string;pointOpen:boolean;confirmed:boolean}){
     await this.access(scopeId,true);const item=(await this.list(scopeId,'STOCK_ITEM')).find(r=>r.id===itemId);
     if(!item||item.status!=='ACTIVE')throw Error('STOCK_ITEM_NOT_FOUND');
+    if(item.data.promotionCode)throw Error('PROMOTION_TERMS');
     if(item.data.resourceCalendarEnabled||resourceCalendar.hasActiveResourceSlots(item))throw Error('RESOURCE_CALENDAR_REQUIRES_EXPLICIT_RELEASE');
     if(item.data.ownership==='POT_RESERVED')throw Error('POT_STOCK_NOT_SELLABLE');
     if(!['NOW','DEAL','HARVEST','SERVICE'].includes(input.kind)||input.confirmed!==true||typeof input.pointOpen!=='boolean')throw Error('TEMPORAL_CONFIRMATION_REQUIRED');
@@ -246,6 +248,55 @@ export class MarketService{
     return this.save(groupId,'SHOP',name,patch);
   }
   async shop(groupId:Id){await this.access(groupId,false);return (await this.list(groupId,'SHOP'))[0];}
+  async reservePromotion(groupId:Id,input:{stockItemId:Id;quantity:number;idempotencyKey:string;unitPrice:number}){
+    await this.access(groupId);
+    if(!input.idempotencyKey)throw Error('INVALID_IDEMPOTENCY_KEY');
+    const actor=this.kernel.context.get().actorId;
+    const item=(await this.list(groupId,'STOCK_ITEM')).find(x=>x.id===input.stockItemId);
+    if(!item?.data.promotionCode||input.unitPrice!==item.data.unitPrice)throw Error('ECO_OFFER_PRICE_CHANGED');
+    const order=await this.createOrder(groupId,{stockItemId:item.id,customerRef:actor,quantity:input.quantity,unitPrice:input.unitPrice,idempotencyKey:input.idempotencyKey},true);
+    return this.buyerProjection(order);
+  }
+  async sitePromotions(groupId:Id){
+    await this.access(groupId,true);
+    const rows=await this.list(groupId),items=rows.filter(r=>r.data.marketKind==='STOCK_ITEM'&&r.data.promotionCode);
+    return Array.from(new Set(items.map(x=>String(x.data.promotionCode))),code=>promotionReport(items,rows.filter(x=>x.data.marketKind==='MARKET_ORDER'),code));
+  }
+  async publishPromotion(groupId:Id,input:SalePlan){
+    await this.access(groupId,true);
+    const ctx=this.kernel.context.get(),tenantId=ctx.tenantId;
+    if(!await this.repo.getGroup(tenantId,groupId))throw Error('GROUP_NOT_FOUND');
+    const p=priceSites(input),stamp=now();
+    const signature=await operationKey([tenantId,groupId,p.code,p.label,p.unit,p.price.referencePrice,p.price.sellerDiscount,p.from,p.until]);
+    const token=await operationKey([signature,p.sites]);
+    const rows=await Promise.all(p.sites.map(async site=>{
+      const hash=await operationKey([tenantId,groupId,p.code,site.key]);
+      const id='market_promo_'+hash;
+      const record:MarketRecord={id,tenantId,groupId,moduleId:'MARKETPLACE.CORE',title:p.label,status:'ACTIVE',tags:['market-engine','kind:STOCK_ITEM'],createdAt:stamp,updatedAt:stamp,createdBy:ctx.actorId,
+        data:{marketScopeId:groupId,marketKind:'STOCK_ITEM',version:1,sku:'C-'+p.code+'-'+hash.slice(0,12),quantity:site.quantity,reserved:0,unit:p.unit,...p.price,
+          currency:'XAF',published:true,ownership:'COMMERCIAL',availableAt:p.from,availableUntil:p.until,variant:site.city+' · '+site.point,
+          description:p.label+' · '+site.city+' · '+site.point,locality:site.city,pickupPoint:site.point,deliveryTerms:site.point,
+          promotionCode:p.code,promotionSignature:signature,promotionBatch:token,promotionLimit:site.quantity,promotionServed:0,promotionCity:site.city,promotionPoint:site.point}};
+      const movement:EvidenceRecord={id:'evidence_promo_'+hash,tenantId,type:'MARKET_STOCK_MOVEMENT',subjectType:'MARKET_STOCK_ITEM',subjectId:id,createdAt:stamp,createdBy:ctx.actorId,immutable:true,
+        data:{groupId,marketScopeId:groupId,kind:'INITIAL',quantityDelta:site.quantity,reservedDelta:0,sourceType:'STOCK_ITEM',sourceId:id,note:p.code,at:stamp}};
+      return {record,movement};
+    }));
+    const previous=async()=>{
+      const list=(await this.list(groupId,'STOCK_ITEM')).filter(x=>x.data.promotionCode===p.code);
+      if(list.some(x=>x.data.promotionSignature!==signature))throw Error('PROMOTION_TERMS');
+      const matches=list.filter(x=>rows.some(y=>y.record.id===x.id));
+      if(!matches.length)return false;
+      if(matches.length!==rows.length||matches.some(x=>x.data.promotionBatch!==token))throw Error('PROMOTION_DUPLICATE_SITE');
+      return true;
+    };
+    const result={code:p.code,lots:rows.map(x=>x.record.id),allocated:p.volume,reduction:p.reduction};
+    if(await previous())return {...result,replay:true};
+    if(p.until&&p.until<=stamp)throw Error('PROMOTION_PERIOD');
+    try{await this.repo.commitPromotionEntries(rows,signature);}
+    catch(error){if(await previous())return {...result,replay:true};throw error;}
+    return {...result,replay:false};
+  }
+
   async createStock(groupId:Id,input:{sellerDiscount?:number;sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:StockOwnership;ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}){
     qty(input.quantity);const sku=input.sku.trim(),name=input.name.trim();if(!sku||!name)throw Error('SKU_AND_NAME_REQUIRED');
     if(input.unitPrice!==undefined&&(!Number.isSafeInteger(input.unitPrice)||input.unitPrice<0))throw Error('INVALID_UNIT_PRICE');
@@ -268,7 +319,7 @@ export class MarketService{
     return this.update(item,{published:input.published,unitPrice:input.unitPrice??Number(item.data.unitPrice??0),description:input.description?.trim().slice(0,500)??String(item.data.description??'')});
   }
   async storefront(groupId:Id){
-    const shop=await this.shop(groupId),items=(await this.list(groupId,'STOCK_ITEM')).filter(x=>Boolean(x.data.published)&&String(x.data.ownership??'COMMERCIAL')!=='POT_RESERVED').map(x=>({id:x.id,sku:String(x.data.sku),name:x.title,...(x.data.clientDiscount?{referencePrice:x.data.referencePrice,clientDiscount:x.data.clientDiscount}:{}),available:Math.max(0,Number(x.data.quantity)-Number(x.data.reserved??0)-Number(x.data.quarantine??0)),unit:String(x.data.unit??'unit'),unitPrice:Number(x.data.unitPrice??0),description:String(x.data.description??''),ownership:String(x.data.ownership??'COMMERCIAL'),ownerRef:String(x.data.ownerRef??''),variant:String(x.data.variant??''),availableAt:String(x.data.availableAt??''),availableUntil:String(x.data.availableUntil??''),deliveryTerms:String(x.data.deliveryTerms??''),currency:String(x.data.currency??'XAF'),availableNow:!(x.data.temporalKind&&x.data.pickupClosed===true)&&(!x.data.availableAt||Date.parse(String(x.data.availableAt))<=Date.now())&&(!x.data.availableUntil||Date.parse(String(x.data.availableUntil))>Date.now())}));
+    const shop=await this.shop(groupId),items=(await this.list(groupId,'STOCK_ITEM')).filter(x=>Boolean(x.data.published)&&String(x.data.ownership??'COMMERCIAL')!=='POT_RESERVED').map(x=>({id:x.id,sku:String(x.data.sku),name:x.title,...(x.data.promotionCode?{promotionCity:x.data.promotionCity,promotionPoint:x.data.promotionPoint,promotionCode:x.data.promotionCode}:{}),...(x.data.clientDiscount?{referencePrice:x.data.referencePrice,clientDiscount:x.data.clientDiscount}:{}),available:Math.max(0,Number(x.data.quantity)-Number(x.data.reserved??0)-Number(x.data.quarantine??0)),unit:String(x.data.unit??'unit'),unitPrice:Number(x.data.unitPrice??0),description:String(x.data.description??''),ownership:String(x.data.ownership??'COMMERCIAL'),ownerRef:String(x.data.ownerRef??''),variant:String(x.data.variant??''),availableAt:String(x.data.availableAt??''),availableUntil:String(x.data.availableUntil??''),deliveryTerms:String(x.data.deliveryTerms??''),currency:String(x.data.currency??'XAF'),availableNow:!(x.data.temporalKind&&x.data.pickupClosed===true)&&(!x.data.availableAt||Date.parse(String(x.data.availableAt))<=Date.now())&&(!x.data.availableUntil||Date.parse(String(x.data.availableUntil))>Date.now())}));
     return{shop:shop?{id:shop.id,name:shop.title,tagline:String(shop.data.tagline??''),visibility:String(shop.data.visibility??'GROUP_ONLY'),locality:String(shop.data.locality??''),categories:JSON.parse(String(shop.data.categoriesJson??'[]'))}:undefined,items};
   }
   private async mutateStock(item:MarketRecord,quantityDelta:number,kind:string,sourceType:string,sourceId:string,note:string){
@@ -282,6 +333,7 @@ export class MarketService{
   async adjustStock(groupId:Id,itemId:Id,delta:number,reason:string){
     await this.access(groupId,true);if(!Number.isSafeInteger(delta)||delta===0)throw Error('INVALID_STOCK_DELTA');if(!reason.trim())throw Error('REASON_REQUIRED');
     const item=(await this.list(groupId,'STOCK_ITEM')).find(x=>x.id===itemId);if(!item)throw Error('STOCK_ITEM_NOT_FOUND');
+    if(item.data.promotionCode&&Number(item.data.quantity)+delta+Number(item.data.promotionServed)>Number(item.data.promotionLimit))throw Error('PROMOTION_BUDGET');
     const next=Number(item.data.quantity)+delta,reserved=Number(item.data.reserved??0);if(next<reserved+Number(item.data.quarantine??0)||next<0)throw Error('INSUFFICIENT_STOCK');
     return this.mutateStock(item,delta,'ADJUSTMENT','STOCK_ADJUSTMENT',item.id,reason.trim());
   }
@@ -315,7 +367,8 @@ export class MarketService{
     const item=publicBuyer?await this.repo.getWorkspaceRecord(ctx.tenantId,input.stockItemId) as MarketRecord|undefined:(await this.list(groupId,'STOCK_ITEM')).find(x=>x.id===input.stockItemId);if(!item||item.data.marketKind!=='STOCK_ITEM'||this.scopeOf(item)!==groupId)throw Error('STOCK_ITEM_NOT_FOUND');
     if(String(item.data.ownership??'COMMERCIAL')==='POT_RESERVED')throw Error('POT_STOCK_NOT_SELLABLE');
     if(item.data.resourceCalendarEnabled===true)throw Error('RESOURCE_TIME_ONLY');
-    if(item.status!=='ACTIVE'||(allowMember||quote)&&!Boolean(item.data.published))throw Error('STOCK_NOT_AVAILABLE');
+    if(item.data.promotionCode&&Number(item.data.promotionServed)+Number(item.data.reserved)+input.quantity>Number(item.data.promotionLimit))throw Error('INSUFFICIENT_STOCK');
+    if(item.status!=='ACTIVE'||(allowMember||quote||item.data.promotionCode)&&!Boolean(item.data.published))throw Error('STOCK_NOT_AVAILABLE');
     if(item.data.temporalKind&&item.data.pickupClosed===true)throw Error("PICKUP_POINT_CLOSED");
     if(item.data.availableAt&&Date.parse(String(item.data.availableAt))>Date.now()||item.data.availableUntil&&Date.parse(String(item.data.availableUntil))<=Date.now())throw Error('STOCK_NOT_AVAILABLE');
     const available=Number(item.data.quantity)-Number(item.data.reserved??0)-Number(item.data.quarantine??0);if(available<input.quantity)throw Error('INSUFFICIENT_STOCK');
@@ -324,7 +377,7 @@ export class MarketService{
     const buyerUserId=allowMember?ctx.actorId:input.buyerUserId??'';if(buyerUserId&&!allowMember){if(!await this.repo.getUser(buyerUserId))throw Error('BUYER_NOT_FOUND');if(recordGroupId&&!(await this.repo.listMemberships(ctx.tenantId,recordGroupId)).some(m=>m.userId===buyerUserId&&m.status==='active'))throw Error('BUYER_NOT_FOUND');}
     const stamp=now(),expectedVersion=Number(item.data.version??1);
     const stock:MarketRecord={...item,data:{...item.data,reserved:Number(item.data.reserved??0)+input.quantity,version:expectedVersion+1,lastReservationOperationId:operationId},updatedAt:stamp};
-    const order:MarketRecord={id:orderId,tenantId:ctx.tenantId,groupId:recordGroupId,moduleId:'MARKETPLACE.CORE',title:'Order '+String(item.data.sku),status:'ACTIVE',tags:['market-engine','kind:MARKET_ORDER'],data:{marketScopeId:groupId,buyerUserId,stockItemId:item.id,quantity:input.quantity,customerRef,unitPrice,...orderOffer(item.data,unitPrice,input.quantity),acceptedUnitPrice:unitPrice,sourceQuoteId:quote?.id??'',acceptedFreight:quote?.data.freight??null,acceptedOtherCosts:quote?.data.otherCosts??null,acceptedTotal:quote?.data.total??null,currency:String(item.data.currency??'XAF'),unit:String(item.data.unit??'unit'),variant:String(item.data.variant??''),deliveryTerms:quote?String(quote.data.deliveryTerms):String(item.data.deliveryTerms??''),state:'CONFIRMED',deliveredQuantity:0,returnedQuantity:0,disputed:false,marketKind:'MARKET_ORDER',version:1,reservationOperationId:operationId,requestFingerprint},createdBy:ctx.actorId,createdAt:stamp,updatedAt:stamp};
+    const order:MarketRecord={id:orderId,tenantId:ctx.tenantId,groupId:recordGroupId,moduleId:'MARKETPLACE.CORE',title:'Order '+String(item.data.sku),status:'ACTIVE',tags:['market-engine','kind:MARKET_ORDER'],data:{marketScopeId:groupId,buyerUserId,stockItemId:item.id,quantity:input.quantity,customerRef,unitPrice,...orderOffer(item.data,unitPrice,input.quantity),...(item.data.promotionCode?{promotionCode:item.data.promotionCode,promotionCity:item.data.promotionCity,promotionPoint:item.data.promotionPoint,voucherRef:'ECO-'+(await operationKey([ctx.tenantId,groupId,orderId])).slice(0,16).toUpperCase()}:{}),acceptedUnitPrice:unitPrice,sourceQuoteId:quote?.id??'',acceptedFreight:quote?.data.freight??null,acceptedOtherCosts:quote?.data.otherCosts??null,acceptedTotal:quote?.data.total??null,currency:String(item.data.currency??'XAF'),unit:String(item.data.unit??'unit'),variant:String(item.data.variant??''),deliveryTerms:quote?String(quote.data.deliveryTerms):String(item.data.deliveryTerms??''),state:'CONFIRMED',deliveredQuantity:0,returnedQuantity:0,disputed:false,marketKind:'MARKET_ORDER',version:1,reservationOperationId:operationId,requestFingerprint},createdBy:ctx.actorId,createdAt:stamp,updatedAt:stamp};
     const movement:EvidenceRecord={id:makeId('evidence'),tenantId:ctx.tenantId,type:'MARKET_STOCK_MOVEMENT',subjectType:'MARKET_STOCK_ITEM',subjectId:item.id,createdAt:stamp,createdBy:ctx.actorId,immutable:true,data:{...(recordGroupId?{groupId:recordGroupId}:{}),marketScopeId:groupId,kind:'RESERVATION',quantityDelta:0,reservedDelta:input.quantity,sourceType:'MARKET_ORDER',sourceId:order.id,note:'Réservation atomique',operationId,at:stamp}};
     try{await this.repo.commitMarketStockReservation({operationId,tenantId:ctx.tenantId,groupId:recordGroupId,stock,order,movement,expectedVersion,reservationQuantity:input.quantity});}
     catch(error){const prior=await replay();if(prior)return prior;if(error instanceof Error&&error.message==='MARKET_STOCK_RESERVATION_CONFLICT')throw Error('INSUFFICIENT_STOCK');throw error;}
@@ -349,7 +402,12 @@ export class MarketService{
     if(quantity<0||reserved<0||quarantine<0||reserved+quarantine>quantity)throw Error('INSUFFICIENT_STOCK');
     const nextDelivered=delivered+(kind==='DELIVERY'?value:0),nextReturned=returned+(kind==='CUSTOMER_RETURN'?value:0),nextCancelled=cancelled+(kind==='CANCELLATION'?value:0),nextRemaining=ordered-nextDelivered-nextCancelled;
     const state=nextRemaining>0?'PARTIAL':nextCancelled===ordered?'CANCELLED':nextCancelled>0?'PARTIAL_CLOSED':nextReturned>0?'RETURNED':'DELIVERED';
-    const stamp=now(),stock:MarketRecord={...item,data:{...item.data,quantity,reserved,quarantine,version:Number(item.data.version??1)+1,lastMarketOperationId:operationId},updatedAt:stamp};
+    const promotionServed=Number(item.data.promotionServed??0)-quantityDelta;
+    if(item.data.promotionCode){
+      if(kind==='DELIVERY'&&evidenceRef.length<3)throw Error('PROMOTION_PROOF');
+      if(promotionServed<0||promotionServed+reserved>Number(item.data.promotionLimit))throw Error('PROMOTION_BUDGET');
+    }
+    const stamp=now(),stock:MarketRecord={...item,data:{...item.data,quantity,reserved,quarantine,...(item.data.promotionCode?{promotionServed}:{}),version:Number(item.data.version??1)+1,lastMarketOperationId:operationId},updatedAt:stamp};
     const updated:MarketRecord={...order,data:{...order.data,...deliveredOffer(order.data,nextDelivered,nextReturned),deliveredQuantity:nextDelivered,returnedQuantity:nextReturned,cancelledQuantity:nextCancelled,state,lastMarketOperationId:operationId,version:Number(order.data.version??1)+1},updatedAt:stamp};
     const movement:EvidenceRecord={id:operationId,tenantId:ctx.tenantId,type:'MARKET_STOCK_MOVEMENT',subjectType:'MARKET_STOCK_ITEM',subjectId:item.id,createdAt:stamp,createdBy:ctx.actorId,immutable:true,data:{...(recordGroupId?{groupId:recordGroupId}:{}),marketScopeId:groupId,kind,quantityDelta,reservedDelta,quarantineDelta,quantity:value,sourceType:'MARKET_ORDER',sourceId:orderId,note,evidenceRef,disposition,operationId,requestFingerprint:fingerprint,at:stamp}};
     const result=await this.repo.commitMarketOrderTransition({operationId,tenantId:ctx.tenantId,groupId:recordGroupId,stock,order:updated,movement,expectedStockVersion:Number(item.data.version??1),expectedOrderVersion:Number(order.data.version??1)});return result.order as MarketRecord;
