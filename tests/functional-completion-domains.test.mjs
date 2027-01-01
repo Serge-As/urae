@@ -66,7 +66,9 @@ test('market engine controls reservation delivery return dispute and group-buy t
   delivered=await market.deliver('group_f',order.id,2);assert.equal(delivered.data.state,'DELIVERED');
   const returned=await market.returnItems('group_f',order.id,1,'damaged bag');assert.equal(returned.data.returnedQuantity,1);
   const disputed=await market.dispute('group_f',order.id,'quantity contested');assert.equal(disputed.data.state,'DISPUTED');
-  const campaign=await market.createGroupBuy('group_f',{title:'Rice buy',stockItemId:stock.id,thresholdQuantity:5,deadline:'2027-01-01T00:00:00Z'});
+  const offer={title:'Rice buy',stockItemId:stock.id,thresholdQuantity:5};
+  await assert.rejects(market.createGroupBuy('group_f',{...offer,deadline:new Date(Date.now()-60000).toISOString()}),/INVALID_DEADLINE/);
+  const campaign=await market.createGroupBuy('group_f',{...offer,deadline:new Date(Date.now()+3600000).toISOString()});
   let c=await market.commitGroupBuy('group_f',campaign.id,'m_member',3);assert.equal(c.data.state,'OPEN');
   c=await market.commitGroupBuy('group_f',campaign.id,'m_owner',2);assert.equal(c.data.state,'THRESHOLD_MET');
 });
