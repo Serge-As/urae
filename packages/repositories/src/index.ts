@@ -193,7 +193,7 @@ export interface PlatformRepository {
   getMembershipApplication(id: Id): MembershipApplication | undefined | Promise<MembershipApplication | undefined>;
   listMembershipApplicationsForGroup(targetTenantId: Id, groupId: Id): MembershipApplication[] | Promise<MembershipApplication[]>;
 
-  saveRubricDefinition(rubric: RubricDefinition): void | Promise<void>;
+  saveRubricDefinition(rubric: RubricDefinition,expectedVersion?:number): void | Promise<void>;
   getRubricDefinition(tenantId: Id, groupId: Id, rubricId: Id): RubricDefinition | undefined | Promise<RubricDefinition | undefined>;
   listRubricDefinitions(tenantId: Id, groupId: Id): RubricDefinition[] | Promise<RubricDefinition[]>;
 
@@ -468,7 +468,10 @@ export class InMemoryPlatformRepository implements PlatformRepository {
   getMembershipApplication(id: Id): MembershipApplication | undefined { const x=this.membershipApplications.get(id); return x ? structuredClone(x) : undefined; }
   listMembershipApplicationsForGroup(targetTenantId: Id, groupId: Id): MembershipApplication[] { return [...this.membershipApplications.values()].filter(x=>x.targetTenantId===targetTenantId&&x.groupId===groupId).map(x=>structuredClone(x)); }
 
-  saveRubricDefinition(rubric: RubricDefinition): void { this.rubricDefinitions.set(rubric.id, structuredClone(rubric)); }
+  saveRubricDefinition(rubric: RubricDefinition,expectedVersion?:number): void {
+    if(expectedVersion!==undefined&&this.getRubricDefinition(rubric.tenantId,rubric.groupId,rubric.id)?.version!==expectedVersion)throw Error('STALE_RUBRIC_VERSION');
+    this.rubricDefinitions.set(rubric.id, structuredClone(rubric));
+  }
   getRubricDefinition(tenantId: Id, groupId: Id, rubricId: Id): RubricDefinition | undefined { const x=this.rubricDefinitions.get(rubricId); return x?.tenantId===tenantId&&x.groupId===groupId ? structuredClone(x) : undefined; }
   listRubricDefinitions(tenantId: Id, groupId: Id): RubricDefinition[] { return [...this.rubricDefinitions.values()].filter(x=>x.tenantId===tenantId&&x.groupId===groupId).map(x=>structuredClone(x)); }
 
@@ -1023,7 +1026,12 @@ export class D1PlatformRepository implements PlatformRepository {
   saveMembershipApplication(x:MembershipApplication){return this.saveRecord('membership_application',x,{tenantId:x.targetTenantId,groupId:x.groupId,assigneeId:x.applicantUserId});}
   getMembershipApplication(id:Id){return this.byId<MembershipApplication>('membership_application',id);}
   listMembershipApplicationsForGroup(t:Id,g:Id){return this.list<MembershipApplication>('membership_application','tenant_id=? AND group_id=?',[t,g]);}
-  saveRubricDefinition(x:RubricDefinition){return this.saveRecord('rubric_definition',x,{tenantId:x.tenantId,groupId:x.groupId});}
+  async saveRubricDefinition(x:RubricDefinition,expectedVersion?:number){
+    if(expectedVersion===undefined)return this.saveRecord('rubric_definition',x,{tenantId:x.tenantId,groupId:x.groupId});
+    const saved=await this.db.prepare("UPDATE platform_records SET data_json=?,updated_at=? WHERE record_type='rubric_definition' AND record_id=? AND tenant_id=? AND group_id=? AND json_extract(data_json,'$.version')=?")
+      .bind(JSON.stringify(x),x.updatedAt,x.id,x.tenantId,x.groupId,expectedVersion).run() as {meta?:{changes?:number};changes?:number};
+    if(Number(saved.meta?.changes??saved.changes??0)!==1)throw Error('STALE_RUBRIC_VERSION');
+  }
   async getRubricDefinition(t:Id,g:Id,id:Id){const x=await this.byId<RubricDefinition>('rubric_definition',id);return x?.tenantId===t&&x.groupId===g?x:undefined;}
   listRubricDefinitions(t:Id,g:Id){return this.list<RubricDefinition>('rubric_definition','tenant_id=? AND group_id=?',[t,g]);}
   saveGovernanceKnowledgeClaim(x:GovernanceKnowledgeClaim){return this.saveRecord('governance_claim',x,{tenantId:x.tenantId,groupId:x.groupId});}

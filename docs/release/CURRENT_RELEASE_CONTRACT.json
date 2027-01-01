@@ -5,8 +5,8 @@
     "buildId": "eco-system-1.5.2.45-20261102-fiscalibre-host",
     "schemaVersion": "d1-additive-20261101-indexes",
     "policyVersion": "live-finance-policy-20261007-event-push-repayment",
-    "pwaCache": "eco-system-v15245-groupe-mobile-20261231",
-    "previousPwaCache": "eco-system-v15245-navigation-20261231",
+    "pwaCache": "eco-system-v15245-reglements-20270101",
+    "previousPwaCache": "eco-system-v15245-groupe-mobile-20261231",
     "commitShaAuthority": "DEPLOYMENT_WORKFLOW_GITHUB_SHA_AND_PRODUCTION_HEALTH"
   },
   "truthAxes": {

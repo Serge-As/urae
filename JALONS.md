@@ -83,3 +83,9 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 - [x] Accueil du groupe à 360 px. Après le blocage de la révision 5de8646 sur le seuil de 900 px, le raccourci passe dans Mon Eco. Rejeu WebKit local réussi sans changer le test.
 - [x] Réglages. Espace estimé, conservation, brouillons, conflits, périmètre des copies et vérification séparée dans Eco Vault. Charger la table des capacités à son ouverture.
 - [ ] Contrôler la version publique, puis les appareils des groupes pilotes. La référence antérieure en ligne est 19f8c480.
+
+## 1er janvier · Règlement du groupe et navigation
+- [x] Contrôle du déploiement e49952b2 pour les deux jalons précédents. Treize ressources vérifiées et redémarrage sans réseau dans un profil de test. Les essais sur téléphones des pilotes restent ouverts.
+- [x] Minimum par séance ou mois avec séance, cible, priorité, cumul des avances, date d’effet, date limite, mois ou séance de règlement. Relecture, suspension et contrôle de version. Aucune déduction de caisse.
+- [x] Précédent, suivant et choix par nom ou numéro, récapitulatif et validation des saisies. Parcours local de 55 membres, saisie annulée puis confirmée à 2 300 F et correction justifiée à 2 100 F après clôture. Contrôler le solde serveur après ces deux montants.
+- [ ] Vérifier la nouvelle révision publiée et les appareils en conditions réelles. Reprise dans tests/eco-jalons-reglement.test.mjs et tests/browser/eco-jalons-{envelope,navigation}.spec.mjs. Conserver les contrôles antérieurs. Liste unique dans le commentaire 8253825190 de la discussion 77.

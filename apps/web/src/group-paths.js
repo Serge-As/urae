@@ -81,6 +81,8 @@ function errorFor(e,t){
  STALE_MEMBERSHIP_VERSION:['La fiche a changé. Actualisez les membres et préparez une nouvelle demande.','Membership changed. Refresh and prepare a new request.'],
  RUBRIC:['Choisissez la tontine concernée.','Choose a savings circle.'],
  MEMBER:['La liste des membres a changé. Reprenez la préparation.','The member list has changed. Review your plan.'],
+ INVALID_COLLECTION_WINDOW:['Précisez une période valide, une référence et un minimum ou une cible. La date limite exige une cible.','Enter a valid period, reference and minimum or target. A deadline requires a target.'],
+ STALE_RUBRIC_VERSION:['Cette rubrique a été révisée. Actualisez-la avant de réessayer.','This category was updated. Refresh before retrying.'],
  STALE_PLAN:['Cette proposition a changé. Actualisez les propositions avant de poursuivre.','This proposal has changed. Refresh proposals first.'],
  INVALID_PLAN:['Vérifiez les rubriques actives et les montants de la proposition.','Review the active categories and proposal amounts.'],
  MEETING_NOT_OPEN:['La séance a été fermée ou annulée.','The meeting is closed or cancelled.'],
@@ -262,6 +264,10 @@ async function handover(ctx){
    }catch(e){if(valid()){feedback.textContent=errorFor(e,t);body.append(btn(t('Actualiser le mandat','Refresh mandate'),load))}}
  };
  await load();
+}
+export async function openCollectionWindow(ctx,r){
+ const owner=scoped(ctx.app),mod=await import('./collection-window.js');
+ if(owner===scoped(ctx.app)&&!document.querySelector('#ecoGroupFlow'))mod.openWindow(ctx,r,{tools,fmt,el,franc});
 }
 export function openGroupPath(ctx,action){
  if(document.querySelector('#ecoGroupFlow'))return;

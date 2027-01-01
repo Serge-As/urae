@@ -1,11 +1,11 @@
 Eco-System sessions and onboarding release authorized by founder
 release: 1.5.2.45-fiscalibre-host
-date: 2026-12-31
+date: 2027-01-01
 mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
-baseline_source: 19f8c480cc128ccb58efd943e5a5ff9df16ae536
+baseline_source: e49952b22f70a8ffa460e05874bb9388131bd2cd
 qualification: complete governed CI, Chromium and WebKit on exact source
-scope: mobile group cash visibility, local capacity, safe recovery and meeting continuity
+scope: group collection decisions and suggested contributions without automatic debts
 backup_scope: D1_AND_EXACT_SOURCE_ONLY
 real_money_enabled: false
 field_acceptance: NOT_ACCEPTED

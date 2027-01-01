@@ -60,6 +60,7 @@ const mountAssistanceRulebookUI=deferredMount(()=>import('./assistance-rulebook-
 import { mountGroupHomeUI } from './group-home-ui.js';
 import { mountSessionsUI } from './sessions-ui.js';
 import { splitFinancialRubrics, planFinancialRubricLayout, connectSheetNavigation, rubricMark, markRubricHeader, addFamilyJump } from './smart-grid-view.js';
+import {individualNav,reviewIndividualDrafts} from './individual-sheet-nav.js';
 import {reviewFinancialInput} from './accessible-confirm.js';
 import {createCellInspectorUI} from './cell-inspector-ui.js';
 import {mountMobileKeyboardDock} from './mobile-keyboard-dock.js';
@@ -1559,7 +1560,14 @@ const ensureFinancialSnapshotPolling=()=>{
 let financialWorkUI;
 const financialLocalSubmissions=new Map();
 const ensureFinancialWorkUI=()=>financialWorkUI??=createFinancialWorkUI({app,tx,notify:toast,resume:()=>resumeOnline(),isLiveConnected:()=>liveChannelConnected,
-  waitForEntries:async(meetingId,membershipId)=>{await Promise.all([...financialLocalSubmissions.values()].filter(x=>x.meetingId===meetingId&&x.membershipId===membershipId).map(x=>x.done));},
+  waitForEntries:async(meetingId,membershipId)=>{
+    const scope=dashboardScope(),matches=x=>x.meetingId===meetingId&&x.membershipId===membershipId;
+    await Promise.all([...financialLocalSubmissions.values()].filter(matches).map(x=>x.done));
+    if(scope!==dashboardScope()||navigator.onLine===false)return;
+    // The local write may have completed while the transport is still waiting
+    // to send it. Never show a pre-write server snapshot as a final review.
+    if(app.pendingFinancialCellTargets().some(matches)||app.pendingFinancialSheetEntries().some(matches))await resumeOnline();
+  },
   memberName:id=>members.find(x=>x.id===id)?.displayName??id,
   openDetail:target=>void detailUI.open(target.type,target.id,false,true),
   summary:async(meetingId,membershipId,ids,options={})=>{
@@ -1569,6 +1577,8 @@ const ensureFinancialWorkUI=()=>financialWorkUI??=createFinancialWorkUI({app,tx,
       const lines=selected.map(rubricId=>{const current=exactCellAmount(membershipId,rubricId,meetingId),before=beforeIds.reduce((n,id)=>n+exactCellAmount(membershipId,rubricId,id),0),meta=financialCellMetadata.get(financialCellKey(membershipId,rubricId,meetingId));return{rubricId,rubricName:rubrics.find(x=>x.id===rubricId)?.name??rubricId,before,current,total:before+current,cellVersion:exactCellVersion(membershipId,rubricId,meetingId),authorId:meta?.actorId,authorName:meta?.actorId?actorDisplayName(meta.actorId):'',updatedAt:meta?.at};});return{local:true,generatedAt:new Date().toISOString(),lines,totals:Object.fromEntries(['before','current','total'].map(k=>[k,lines.reduce((n,x)=>n+x[k],0)]))};
     };
     if(options.local||navigator.onLine===false)return local();
+    const waiting=x=>x.meetingId===meetingId&&x.membershipId===membershipId;
+    if(app.pendingFinancialCellTargets().some(waiting)||app.pendingFinancialSheetEntries().some(waiting))return local();
     const data=await app.financialPassageSummary(meetingId,membershipId,ids,true);if(data.projectionSource==='LOCAL_CACHE')return local();return data;
   },
   edit:(selection,rubricId)=>{const cell=[...document.querySelectorAll('.matrix-cell-entry')].find(x=>x.dataset.meetingId===selection.meetingId&&x.dataset.membershipId===selection.membershipId&&x.dataset.rubricId===rubricId);cell?.scrollIntoView({block:'center',inline:'nearest'});cell?.querySelector('input')?.focus();}
@@ -1603,7 +1613,7 @@ const showFinancialEntryPosition=(holder,position,delta=0)=>{
   }
   updateSheetPositionBar(holder,text);
 };
-const submitFinancialCellElement=async validate=>{
+const submitFinancialCellElement=async (validate,stillValid)=>{
     const holder=validate?.closest?.('.matrix-cell-entry');
     const input=holder?.querySelector?.('.cell-target-input');
     const stateLine=holder?.querySelector?.('.cell-save-state');
@@ -1688,6 +1698,7 @@ const submitFinancialCellElement=async validate=>{
       }
       if(!await financialVoice.before({amount:target,memberName:members.find(x=>x.id===membershipId)?.displayName,rubricName:rubric.name})){setCellState('IDLE');return;}
       if(app.activeGroup()!==contextGroup||!members.some(x=>x.id===membershipId)||!rubrics.some(x=>x.id===rubricId)){setCellState('IDLE');return;}
+      if(stillValid&&!stillValid()){setCellState('IDLE');return;}
       const latestVersion=exactCellVersion(membershipId,rubricId,meetingId);
       validate.disabled=true;input.disabled=true;validate.textContent='…';holder.classList.add('is-saving');
       let result;
@@ -1759,11 +1770,12 @@ const submitFinancialCellElement=async validate=>{
       const unresolvedConsensus=String(result?.status??'')==='CONSENSUS_REQUIRED';
       if(!preservePending&&!unresolvedConsensus&&!superseded){rememberConfirmedCell(cellKey,{amount:canonicalSigned,cellVersion:Number.isFinite(Number(result?.cellVersion))?Number(result.cellVersion):exactCellVersion(membershipId,rubricId,meetingId)+1,meetingId,membershipId,rubricId});const changedAt=new Date().toISOString(),actorId=String(app.currentActor?.()??'');financialCellMetadata.set(cellKey,{actorId,at:changedAt,stamp:Date.now()});holder.dataset.lastActor=actorId;stampEditorColor(holder,actorId);holder.dataset.lastUpdatedAt=changedAt;holder.title=tx(`Dernière modification : ${actorDisplayName(actorId)||tx('Gestionnaire','Manager')} · ${date(changedAt)}`,`Last change: ${actorDisplayName(actorId)||tx('Gestionnaire','Manager')} · ${date(changedAt)}`);}
       patchFinancialDomCell({meetingId,membershipId,rubricId,amount:canonicalSigned,cellVersion:result?.cellVersion,preservePending});
-      focusNextFinancialInput(holder,wrapState);
+      if(!stillValid)focusNextFinancialInput(holder,wrapState);
       window.dispatchEvent(new CustomEvent('eco:financial-data-changed',{detail:{meetingId,membershipId,rubricId,amount:canonicalSigned,cellVersion:result?.cellVersion,soft:true,preservePending}}));
       // In free-conservation mode the transaction response + WebSocket event are
       // authoritative. No D1 snapshot GET is triggered after each cell.
       if(!preservePending&&!FREE_CONSERVATION_MODE)void pollCanonicalFinancialSnapshot();
+      return !superseded&&!unresolvedConsensus;
     }catch(e){
       const code=e instanceof Error?e.message:String(e);
       traceFinancialCell('CELL_FAIL',{cellKey,target:Number.isFinite(target)?target:Number(input.value||0),current,error:code});
@@ -1985,6 +1997,16 @@ const openMemberProjection=(member,meetingId,mode,proposal)=>{
             history:previous.map(m=>{const c=readCell(r.id,m.id);return c.pending?null:c.current;})
           }));
           const source=app.savingsYieldSourceData().catch(()=>null);
+          const governed=activeFinancialRubrics().filter(r=>r.operatingModel?.custom?.collectionWindows?.length&&classify(r)==='CONTRIBUTION'&&eligible(r));
+          if(governed.length){
+            const [editor,exceptions]=await Promise.all([import('./collection-window.js'),app.rubricExceptions().catch(()=>null)]);
+            if(!isCurrent())return {rows:[],debt:null,local:true};
+            for(const r of governed){
+              const row=rows.find(x=>x.id===r.id);if(!row)continue;
+              row.ruleVersion=r.version;
+              row.advice=editor.advise({r,ordered,member,meetingId,exceptions,readCell});
+            }
+          }
           const requests=rows.filter(r=>!r.pending&&r.kind!=='CONTRIBUTION');
           // Only open positions require a read. Limit simultaneous calls on slow links.
           for(let i=0;i<requests.length&&isCurrent();i+=3){
@@ -2005,7 +2027,7 @@ const openMemberProjection=(member,meetingId,mode,proposal)=>{
           for(const row of changes){
             const rubric=activeFinancialRubrics().find(r=>r.id===row.id);
             const now=readCell(row.id),key={meetingId,membershipId,rubricId:row.id};
-            if(!rubric||!eligible(rubric)||classify(rubric)!==row.kind||now.pending||now.current!==row.current||now.version!==row.version||priorityUI.blocked({dataset:key}))return false;
+            if(!rubric||row.ruleVersion!=null&&rubric.version!==row.ruleVersion||!eligible(rubric)||classify(rubric)!==row.kind||now.pending||now.current!==row.current||now.version!==row.version||priorityUI.blocked({dataset:key}))return false;
             for(const input of document.querySelectorAll(financialLiveSelector(key)+' .cell-target-input')){
               if(input.disabled||input.value.trim())return false;
             }
@@ -2019,7 +2041,7 @@ const openMemberProjection=(member,meetingId,mode,proposal)=>{
         }
       });
 };
-const addMemberEnvelope=(host,member,meetingId)=>{
+const addMemberEnvelope=(host,member,meetingId,fromSheet=false)=>{
   if(!isManager()||!meetings.some(m=>m.id===meetingId&&m.status==='open'))return;
   const actions=document.createElement('span');actions.className='eco-envelope-triggers';
   const membershipId=member.id;
@@ -2032,6 +2054,12 @@ const addMemberEnvelope=(host,member,meetingId)=>{
       openMemberProjection(member,meetingId,mode);
     };
     actions.append(b);
+  }
+  if(fromSheet){
+    const open=document.createElement('button');open.type='button';open.className='secondary';open.dataset.individualMember=membershipId;
+    open.textContent=tx('Fiche','Sheet');open.setAttribute('aria-label',tx('Ouvrir la fiche de ','Open sheet for ')+member.displayName);
+    open.onclick=e=>{e.stopPropagation();if(open.isConnected&&isManager())void moveIndividual(membershipId,true)};
+    actions.append(open);
   }
   host.append(actions);
 };
@@ -2179,7 +2207,7 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
       for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(rubricCaption(r),'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
       const totalHead=document.createElement('th');totalHead.textContent=columnGroups.length>1?tx('Total général membre','Member grand total'):tx('Total membre','Member total');hr.append(totalHead);head.append(hr);table.append(head);
       for(const m of displayMembers){
-        const tr=document.createElement('tr'),number=document.createElement('th'),name=document.createElement('th');number.className='member-number-column';number.textContent=String(Number(m.memberNumber)||'—');name.replaceChildren(contextLink(String(m.displayName??''),'member',m.id));const roles=document.createElement('small');roles.textContent=m.roles.join(', ');name.append(roles);name.title=String(m.displayName??'')+(m.roles.length?' · '+m.roles.join(', '):'');addMemberEnvelope(name,m,selectedMeeting);tr.append(number,name);const rowTotal=activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0);
+        const tr=document.createElement('tr'),number=document.createElement('th'),name=document.createElement('th');number.className='member-number-column';number.textContent=String(Number(m.memberNumber)||'—');name.replaceChildren(contextLink(String(m.displayName??''),'member',m.id));const roles=document.createElement('small');roles.textContent=m.roles.join(', ');name.append(roles);name.title=String(m.displayName??'')+(m.roles.length?' · '+m.roles.join(', '):'');addMemberEnvelope(name,m,selectedMeeting,true);tr.append(number,name);const rowTotal=activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0);
         tr.dataset.membershipId=m.id;
         for(const r of visibleRubrics){const value=exactCellAmount(m.id,r.id,selectedMeeting);const td=document.createElement('td');td.dataset.rubricId=r.id;td.dataset.rubricFamily=rubricMarks.get(r.id).family;td.append(makeFinancialEntryCell({member:m,rubric:r,meetingId:selectedMeeting,editable:Boolean(editable&&isManager())}));tr.append(td);}
         const total=document.createElement('td');total.className='table-row-total';total.append(financialNumberButton({label:tx('Total membre · ','Member total · ')+m.displayName,total:rowTotal,rows:activeRubrics.map(r=>({label:r.name,id:r.id,type:'rubric',amount:exactCellAmount(m.id,r.id,selectedMeeting)})),fmt,tx,period:meetingLabel(meetings.find(x=>x.id===selectedMeeting))}));tr.append(total);body.append(tr);
@@ -2247,13 +2275,16 @@ const renderMeetingMatrix=()=>renderCanonicalFinancialTable({root:document.query
 const renderIndividualSheetMatrix=()=>{
     const root=document.querySelector('#individualSheetMatrix'),select=document.querySelector('#individualSheetMember');if(!root||!select)return;
     const previous=select.value;select.replaceChildren();const visible=isManager()?activeFinancialMembers():activeFinancialMembers().filter(x=>x.userId===app.currentActor());
-    for(const m of visible){const o=document.createElement('option');o.value=m.id;o.textContent=m.displayName;select.append(o);}
+    for(const [i,m] of visible.entries()){const o=document.createElement('option');o.value=m.id;o.textContent='N° '+(m.memberNumber??i+1)+' · '+m.displayName;select.append(o);}
     if(previous&&visible.some(x=>x.id===previous))select.value=previous;else if(!select.value&&visible[0])select.value=visible[0].id;
     select.dataset.current=select.value;
+    individualNav({people:visible,select,manager:isManager(),tx,move:id=>moveIndividual(id),scope:dashboardScope()});
     const next=visible[select.selectedIndex+1],button=document.getElementById('individualNext');
     button.hidden=!next||!isManager();button.dataset.id=next?.id||'';
     button.textContent=next?tx('Suivant · ','Next · ')+(next.memberNumber??select.selectedIndex+2)+' · '+next.displayName:'';
     document.getElementById('individualFinish').hidden=!isManager();
+    document.getElementById('individualFinish').textContent=tx('Vérifier et valider la fiche','Review and confirm entries');
+    document.getElementById('individualReturn').textContent=tx('Retour à la séance','Back to meeting');
     const off=document.getElementById('ecoOfflineStatus');
     if(off.dataset.scope!==dashboardScope()){off.dataset.scope=dashboardScope();document.getElementById('meetingOfflineResult').textContent='';off.open=false;}
     off.hidden=!isManager();
@@ -2273,8 +2304,44 @@ window.addEventListener('eco:financial-data-changed',event=>{
   if(detail.soft&&detail.meetingId&&detail.membershipId&&detail.rubricId){patchFinancialDomCell(detail);return;}
   renderMeetingMatrix();renderIndividualSheetMatrix();renderAllCanonicalFinancialHosts();
 });
+const confirmIndividualEntries=async membershipId=>{
+  const actor=app.currentActor(),group=app.activeGroup(),select=document.getElementById('individualSheetMember');
+  const member=members.find(m=>m.id===membershipId);
+  if(!member||!isManager())return false;
+  const root=document.getElementById('individualSheetMatrix'),rows=[];
+  for(const [key,value] of financialCellDrafts){
+    const [meetingId,owner,rubricId]=JSON.parse(key);
+    if(owner!==membershipId||!String(value).trim())continue;
+    const m=meetings.find(x=>x.id===meetingId),r=activeFinancialRubrics().find(x=>x.id===rubricId);
+    const cell=root.querySelector(financialLiveSelector({membershipId,meetingId,rubricId}));
+    if(!m||!r||!cell){
+      toast(tx('Une saisie est masquée. Revenez sur la partie concernée pour la vérifier.','A draft is hidden. Open its section to review it.'));return false;
+    }
+    const current=exactCellAmount(membershipId,rubricId,meetingId);
+    const out=['LOAN','OUTFLOW'].includes(financialNatureForRubric(r));
+    rows.push({key,meetingId,rubricId,meeting:meetingLabel(m)+(m.status==='closed'?tx(' · clôturée',' · closed'):''),
+      rubric:rubricCaption(r)+(out?tx(' · sortie',' · outflow'):''),current:Math.abs(current),signed:current,target:Number(value),
+      value,version:exactCellVersion(membershipId,rubricId,meetingId),rubricVersion:r.version,meetingStatus:m.status});
+  }
+  const holder=row=>root.querySelector(financialLiveSelector({membershipId,meetingId:row.meetingId,rubricId:row.rubricId}));
+  const valid=row=>{
+    const cell=holder(row),{key,rubricId,meetingId}=row,review=financialReviewMetaCache.get(key);
+    const button=cell?.querySelector('.cell-validate');
+    return app.activeGroup()===group&&app.currentActor()===actor&&isManager()&&select.dataset.current===membershipId
+      &&!document.getElementById('individualSheetsMode').hidden&&members.some(m=>m.id===membershipId&&m.status!=='left')
+      &&!!button&&!button.disabled&&!button.classList.contains('remote-ack')&&!cell.dataset.memberReviewBlocked
+      &&!priorityUI.blocked(cell)&&!review?.hasOpenDispute&&!review?.isConflict&&!remoteDraftNames(key).length
+      &&!exactCellPendingState(membershipId,rubricId,meetingId).pending
+      &&meetings.some(m=>m.id===meetingId&&m.status===row.meetingStatus&&m.status!=='cancelled')
+      &&activeFinancialRubrics().some(r=>r.id===rubricId&&r.version===row.rubricVersion)
+      &&financialCellDrafts.get(key)===row.value&&cell.querySelector('.cell-target-input')?.value===row.value
+      &&exactCellVersion(membershipId,rubricId,meetingId)===row.version&&exactCellAmount(membershipId,rubricId,meetingId)===row.signed;
+  };
+  return reviewIndividualDrafts({rows,member:member.displayName,tx,fmt,review:reviewFinancialInput,valid,
+    save:row=>submitFinancialCellElement(holder(row).querySelector('.cell-validate'),()=>valid(row)),notify:toast});
+};
 let reviewingMember=false;
-const moveIndividual=async target=>{
+const moveIndividual=async (target,fromSheet=false)=>{
   const select=document.getElementById('individualSheetMember');
   if(!select||reviewingMember)return;
   const current=select.dataset.current,gid=app.activeGroup(),actor=app.currentActor();
@@ -2284,6 +2351,10 @@ const moveIndividual=async target=>{
   try{
     await Promise.all([...financialLocalSubmissions.values()].filter(s=>s.membershipId===current).map(s=>s.done));
     if(gid!==app.activeGroup()||actor!==app.currentActor())return;
+    if(fromSheet&&target===current){document.getElementById('individualSheetsViewBtn').click();return;}
+    if(target===null&&[...financialCellDrafts].some(([k,v])=>String(v).trim()&&JSON.parse(k)[1]===current)){
+      if(!await confirmIndividualEntries(current)||gid!==app.activeGroup()||actor!==app.currentActor())return;
+    }
     const dirty=[...document.querySelectorAll('#individualSheetMatrix .cell-target-input')].find(e=>e.value.trim());
     if(dirty){dirty.focus();toast(tx('Validez ou effacez le montant en cours avant de changer de membre.','Confirm or clear the amount before switching members.'));return;}
     if([...financialCellDrafts].some(([k,v])=>{try{return !!String(v).trim()&&JSON.parse(k)[1]===current;}catch{return false;}})){toast(tx('Une autre partie de cette fiche contient une saisie à valider ou à effacer.','Another part of this sheet still has a draft. Confirm or clear it.'));return;}
@@ -2291,7 +2362,7 @@ const moveIndividual=async target=>{
     if(gid!==app.activeGroup()||actor!==app.currentActor())return;
     if(target==='@sheet'){document.getElementById('meetingSheetViewBtn')?.click();return;}
     if(target&&[...select.options].some(o=>o.value===target))select.value=target;
-    renderIndividualSheetMatrix();
+    if(fromSheet)document.getElementById('individualSheetsViewBtn').click();else renderIndividualSheetMatrix();
   }catch(error){fail(error);}finally{reviewingMember=false;select.disabled=false;}
 };
 document.querySelector('#individualSheetMember')?.addEventListener('change',e=>void moveIndividual(e.target.value));
@@ -2427,6 +2498,17 @@ const renderLivingRules = async (providedRubrics, options = {}) => {
           if(r.status==='ARCHIVED'){
             const restore=document.createElement('button');restore.type='button';restore.className='secondary';restore.textContent=tx('Restaurer cette rubrique','Restore this rubric');restore.onclick=()=>void(async()=>{try{const trash=await app.trashItems(),item=trash.find(x=>String(x.data?.kind??'')==='RUBRIC'&&String(x.data?.entityId??'')===r.id&&x.status==='ACTIVE');if(!item)throw Error('TRASH_ITEM_NOT_FOUND');await app.restoreTrashItem(item.id);await renderLivingRules();await renderTrash();toast(tx('Rubrique restaurée avec son historique.','Rubric restored with its history.'));}catch(e){fail(e);}})();a.append(restore);
           }else{
+            if(['DRAFT','ACTIVE'].includes(r.status)&&r.facets?.medium==='CASH'&&['INFLOW','MIXED'].includes(r.facets.direction)&&financialNatureForRubric(r)==='CONTRIBUTION'&&!needsFinancialEntryPosition(r)){
+              const rule=document.createElement('button');rule.type='button';rule.className='secondary';rule.dataset.ruleWindow=r.id;
+              rule.textContent=tx('Minimum et échéance','Minimum and deadline');
+              rule.onclick=async()=>{
+                const key=dashboardScope();
+                try{const mod=await import('./group-paths.js');if(key===dashboardScope()&&rule.isConnected)await mod.openCollectionWindow(groupPathContext(),{...r,name:rubricCaption(r)})}catch(e){fail(e)}
+              };
+              a.append(rule);
+              const entry=r.operatingModel?.custom?.collectionWindows?.at(-1);
+              if(entry){const history=document.createElement('p');history.textContent=entry.start+' · '+entry.reference+' · '+(entry.stop?tx('Suspension','Paused'):fmt(entry.minimum)+' / '+(entry.frequency==='MONTH'?tx('mois avec séance','month with a meeting'):groupTerm('meeting',tx('séance','meeting')))+(entry.total?tx(' · Objectif ',' · Goal ')+fmt(entry.total):'')+(entry.byMeeting?tx(' · Échéance n° ',' · Due at #')+entry.byMeeting:entry.deadline?' · '+entry.deadline:''));a.append(history)}
+            }
             const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent=tx('Configurer les caractéristiques / parts','Configure characteristics / shares');
             edit.onclick=()=>editRubricPlan(r,async plan=>{await app.updateRubricActivityPlan(r.id,plan);await renderLivingRules();toast(tx('Caractéristiques enregistrées.','Characteristics saved.'));},launchError);
             const remove=document.createElement('button');remove.type='button';remove.className='link-btn';remove.textContent=tx('Mettre à la corbeille','Move to trash');remove.onclick=()=>void(async()=>{if(!confirm(tx('Archiver cette rubrique dans la corbeille pendant 6 mois ? Les anciennes écritures restent intactes.','Archive this rubric in trash for 6 months? Existing entries remain intact.')))return;try{await app.moveToTrash('RUBRIC',r.id);await renderLivingRules();await renderTrash();toast(tx('Rubrique placée dans la corbeille.','Rubric moved to trash.'));}catch(e){fail(e);}})();a.append(edit,remove);
@@ -4016,6 +4098,11 @@ const groupPathContext=()=>{
    rubrics:()=>activeFinancialRubrics().filter(r=>r.status==='ACTIVE').map(r=>({...r,name:rubricCaption(r),nature:financialNatureForRubric(r)})),
    meetings:()=>meetings.filter(m=>m.status==='open'),currentMeeting:()=>matrixMeetingId,
    debt:envelopeDebt,term:groupTerm,
+   refreshRules:async result=>{
+     if(result.groupId!==app.activeGroup())return;
+     await renderLivingRules(rubrics.map(r=>r.id===result.id?result:r));
+     renderOutbox();toast((!navigator.onLine||result.localActionPending)?tx('Règle enregistrée sur cet appareil. Synchronisation en attente.','Rule saved on this device. Sync pending.'):tx('Règle enregistrée.','Rule saved.'));
+   },
    prepare:(member,meetingId,proposal)=>{
      if(!isManager()||!meetings.some(m=>m.id===meetingId&&m.status==='open')||!members.some(m=>m.id===member.id&&m.status==='active'))throw Error('CONFLICT');
      matrixMeetingId=meetingId;
@@ -4692,7 +4779,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-groupe-mobile-20261231';
+  const key='eco-system-v15245-reglements-20270101';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;

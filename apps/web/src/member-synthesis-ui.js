@@ -24,6 +24,7 @@ export function openMemberSynthesis({app,selection,changed,memberName,summary,wa
       const total=el('tr',undefined,'table-total-row');total.append(el('th',tx('Total des flux affichés','Total displayed flows')));for(const key of ['before','current','total'])total.append(el('td',money(value.totals[key])));total.append(el('td',''),el('td',''));tbody.append(total);table.append(tbody);wrap.append(table);content.replaceChildren(wrap);
     };
     const refresh=async()=>{
+      if(!valid()||committing)return;
       const at=++revision;confirm.disabled=true;retry.disabled=true;
       try{
         const local=await summary(selection.meetingId,selection.membershipId,changed,{local:true});if(!valid()||at!==revision)return;render(local);
@@ -33,12 +34,12 @@ export function openMemberSynthesis({app,selection,changed,memberName,summary,wa
       }catch(error){if(valid()&&at===revision){status.textContent=tx('Actualisation indisponible. Les saisies sont conservées. Réessayez ou revenez à la feuille.','Refresh unavailable. Entries are preserved. Retry or return to the sheet.');notify(String(error.message));}}
       finally{if(valid()&&at===revision)retry.disabled=false;}
     };
-    const onChange=event=>{if(committing)return;if(event.type==='eco:live-signal'&&(event.detail?.type!=='MEETING_UPDATE'||event.detail?.payload?.kind!=='FINANCIAL_CELL'))return;const d=event.detail?.payload??event.detail??{};if(d.membershipId&&d.membershipId!==selection.membershipId||d.meetingId&&d.meetingId!==selection.meetingId)return;confirm.disabled=true;status.textContent=tx('Une saisie a changé · nouvelle vérification…','An entry changed · checking again…');clearTimeout(timer);timer=setTimeout(()=>void refresh(),250);};
+    const onChange=event=>{if(committing)return;if(event.type==='eco:live-signal'&&(event.detail?.type!=='MEETING_UPDATE'||event.detail?.payload?.kind!=='FINANCIAL_CELL'))return;const d=event.detail?.payload??event.detail??{};if(d.membershipId&&d.membershipId!==selection.membershipId||d.meetingId&&d.meetingId!==selection.meetingId)return;revision++;confirm.disabled=true;status.textContent=tx('Une saisie a changé · nouvelle vérification…','An entry changed · checking again…');clearTimeout(timer);timer=setTimeout(()=>void refresh(),250);};
     const onScope=()=>{if(!valid())finish({cancelled:true});};
     for(const event of ['eco:financial-data-changed','eco:live-signal'])window.addEventListener(event,onChange);window.addEventListener('eco:context-changed',onScope);
     back.onclick=()=>finish({cancelled:true});retry.onclick=()=>void refresh();dialog.addEventListener('cancel',e=>{e.preventDefault();finish({cancelled:true});});
     confirm.onclick=async()=>{
-      if(!valid()||!data||confirm.disabled)return;committing=true;confirm.disabled=true;back.disabled=true;retry.disabled=true;
+      if(!valid()||!data||confirm.disabled)return;committing=true;clearTimeout(timer);revision++;confirm.disabled=true;back.disabled=true;retry.disabled=true;
       try{const result=await app.closeFinancialPassage(selection.meetingId,selection.membershipId,data.lines.map(x=>({rubricId:x.rubricId,amount:Math.abs(x.current),cellVersion:x.cellVersion})),!data.local);if(!valid())return;notify(result?.queued?tx('Contrôle enregistré sur cet appareil · approbation serveur en attente.','Review saved on this device · server approval pending.'):tx('Synthèse contrôlée. Les réserves existantes restent ouvertes.','Summary reviewed. Existing reserves remain open.'));finish({approved:true});}
       catch(error){if(valid()){status.textContent=tx('La version a changé ou le contrôle a échoué. Actualisez avant de valider. Les contrôles déjà reçus sont conservés.','The version changed or review failed. Refresh before confirming. Previously received reviews are preserved.');notify(String(error.message));retry.disabled=false;back.disabled=false;}}
       finally{committing=false;}
