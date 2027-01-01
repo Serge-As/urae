@@ -74,8 +74,22 @@ export const mountAdvancedUI=({app,notify,showError,getMembers,fmt,translate,isM
 
   const marketRows=async()=>app.activeGroup()?(await app.listWorkspaceRecords(undefined,app.activeGroup())).filter(r=>r.tags.includes('market-engine')):[];
   const marketScope=()=>JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]);
-  let requestedMarket=0,boardOwner='';
+  let requestedMarket=0,boardOwner='',promoOwner='',promoRefresh;
+  const area=el('ecoSiteSales'),panel=el('ecoSalesBody');
+  const resetSales=()=>{if(panel){panel.replaceChildren();delete panel.dataset.owner;}promoOwner='';promoRefresh=undefined};
+  const attachSales=async()=>{
+    if(!area?.open||!panel||!app.activeGroup())return;
+    const owner=marketScope()+isManager();
+    if(promoOwner===owner){if(promoRefresh)await promoRefresh();return;}
+    resetSales();promoOwner=owner;
+    try{
+      const {mountPromotions}=await import('./promotion-sites.js');
+      if(promoOwner===owner&&owner===marketScope()+isManager())promoRefresh=mountPromotions({root:panel,app,isManager,tx,fmt,refresh:renderMarket});
+    }catch(e){if(promoOwner===owner){resetSales();showError(e)}}
+  };
+  area?.addEventListener('toggle',()=>void attachSales());
   window.addEventListener('eco:context-changed',()=>{
+    if(promoOwner!==marketScope()+isManager())resetSales();
     if(boardOwner!==marketScope()||!isManager()){
       requestedMarket++;boardOwner='';clearMarketQuoteBoard(el('marketQuoteBoard'));
     }
@@ -85,9 +99,9 @@ export const mountAdvancedUI=({app,notify,showError,getMembers,fmt,translate,isM
     if(!app.activeGroup()){clearMarketQuoteBoard(el('marketQuoteBoard'));return;}
     const rows=await marketRows();
     if(revision!==requestedMarket||captured!==marketScope())return;
-    boardOwner=captured;
+    boardOwner=captured;void attachSales();
     const stocks=rows.filter(r=>r.data.marketKind==='STOCK_ITEM'),orders=rows.filter(r=>r.data.marketKind==='MARKET_ORDER'),buys=rows.filter(r=>r.data.marketKind==='GROUP_BUY');
-    for(const id of ['orderStockItem','groupBuyStock']){const s=el(id);if(!s)continue;const current=s.value;s.replaceChildren();if(id==='groupBuyStock')s.append(opt('',tx('Sans article lié','No linked item')));for(const x of stocks)s.append(opt(x.id,x.title));if([...s.options].some(o=>o.value===current))s.value=current;}
+    for(const id of ['orderStockItem','groupBuyStock']){const s=el(id);if(!s)continue;const current=s.value;s.replaceChildren();if(id==='groupBuyStock')s.append(opt('',tx('Sans article lié','No linked item')));for(const x of stocks)s.append(opt(x.id,x.title+(x.data.promotionCode?' · '+x.data.variant:'')));if([...s.options].some(o=>o.value===current))s.value=current;}
     const buyerSelect=el('orderBuyer');if(buyerSelect){const selected=buyerSelect.value;buyerSelect.replaceChildren(opt('',tx('Aucun compte lié','No linked account')));for(const m of getMembers().filter(m=>m.status==='active'&&m.userId))buyerSelect.append(opt(m.userId,m.displayName||m.name||m.userId));if([...buyerSelect.options].some(o=>o.value===selected))buyerSelect.value=selected;}
     renderMarketQuoteBoard({root:el('marketQuoteBoard'),app,stocks,quotes:rows.filter(x=>x.data.marketKind==='MARKET_QUOTE'),orders,isManager,tx,fmt,refresh:renderMarket,notify,showError});
     const root=el('marketRecords');if(root){root.replaceChildren();for(const x of stocks)root.append(card(x.title,tx('Stock','Stock')+': '+String(x.data.quantity??0)+' · '+tx('réservé','reserved')+': '+String(x.data.reserved??0),String(x.data.sku??'')));
@@ -160,6 +174,7 @@ export const mountAdvancedUI=({app,notify,showError,getMembers,fmt,translate,isM
   el('openingBalanceForm')?.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{await app.recordOpeningBalance(number('openingBalanceAmount'),value('openingBalanceNote'));notify(tx('Solde d’ouverture comptabilisé.','Opening balance posted.'));});});
   el('custodyForm')?.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{await app.createCustody({name:value('custodyName'),holder:value('custodyHolder')});await renderCustody();});});
   el('solidarityForm')?.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{await app.createSolidarityCase({beneficiaryMembershipId:value('solidarityMember'),title:value('solidarityTitle'),approvedAmount:number('solidarityApproved')});await renderSolidarity();});});
+  if(area)area.querySelector('summary').textContent=tx('Ventes numériques · sites et bons','Online sales · sites and vouchers');
   bindEcoOffer(el('stockPrice'),el('stockDiscount'),el('stockSplit'));
   el('stockForm')?.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{await app.createStockItem({sku:value('stockSku'),name:value('stockName'),quantity:number('stockQuantity'),unit:value('stockUnit'),variant:value('stockVariant'),unitPrice:number('stockPrice'),sellerDiscount:value('stockDiscount')?number('stockDiscount'):undefined,deliveryTerms:value('stockDelivery'),availableAt:value('stockAvailableAt')?new Date(value('stockAvailableAt')).toISOString():undefined,availableUntil:value('stockAvailableUntil')?new Date(value('stockAvailableUntil')).toISOString():undefined,published:Boolean(el('stockPublished')?.checked)});await renderMarket();});});
   let marketOrderAttempt,marketOrderPending=false;

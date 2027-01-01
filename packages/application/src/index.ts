@@ -376,13 +376,25 @@ export class ConnectedApplication {
     await this.saveCached(path,next);return next;
   }
   private financialWorkPassages=new Map<string,{meetingId:string;membershipId:string;passageId:string;mode:string}>();
-  async chooseFinancialWorkMode(meetingId:string,mode:'REUNION'|'HORS_REUNION',requestChange=false):Promise<any>{
+  async chooseFinancialWorkMode(meetingId:string,mode:'REUNION'|'HORS_REUNION',requestChange=false,distribution:'SYNTHESIS'|'IMMEDIATE'='SYNTHESIS'):Promise<any>{
     const path='/api/v1/groups/'+encodeURIComponent(this.activeGroupId!)+'/meetings/'+encodeURIComponent(meetingId)+'/financial-work/context';
-    const previous=await this.cached<any>(path);const local={meetingId,mode,modeVersion:Number(previous?.context?.modeVersion??0)+1,localPending:true};
-    await this.saveCached(path,{context:local});const item=await this.queueLocal('FINANCIAL_WORK_V1',{groupId:this.activeGroupId,meetingId,action:'mode',mode,requestChange,expectedModeVersion:previous?.context?.modeVersion});
+    const previous=await this.cached<any>(path);const local={meetingId,mode,distribution,modeVersion:Number(previous?.context?.modeVersion??0)+1,localPending:true};
+    await this.saveCached(path,{context:local});const item=await this.queueLocal('FINANCIAL_WORK_V1',{groupId:this.activeGroupId,meetingId,action:'mode',mode,distribution,requestChange,expectedModeVersion:previous?.context?.modeVersion});
     return{context:local,outboxId:item.id};
   }
   async financialWorkContext(meetingId:string):Promise<any>{return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId!)+'/meetings/'+encodeURIComponent(meetingId)+'/financial-work/context');}
+  async pendingPublications(meetingId:string,membershipId?:string):Promise<{items:Array<{membershipId:string;revision:string;lines:number;at:number}>}>{
+    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    if(this.isOffline())throw Error('NETWORK_UNAVAILABLE');
+    return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/meetings/'+encodeURIComponent(meetingId)+'/financial-work/pending'+
+      (membershipId?'?membershipId='+encodeURIComponent(membershipId):''));
+  }
+  async publishFinancialMember(meetingId:string,membershipId:string,revision:string):Promise<{published:string[];failed:string[]}>{
+    if(!this.activeGroupId||!meetingId||!membershipId||!revision)throw Error('PUBLICATION_SCOPE_REQUIRED');
+    if(this.isOffline())throw Error('NETWORK_UNAVAILABLE');
+    return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/meetings/'+encodeURIComponent(meetingId)+'/financial-work/publish',
+      {method:'POST',body:JSON.stringify({membershipId,revision})});
+  }
   beginFinancialPassage(meetingId:string,membershipId:string,mode:string){const key=JSON.stringify([this.actorId,this.activeGroupId,meetingId,membershipId]);let p=this.financialWorkPassages.get(key);if(!p){p={meetingId,membershipId,passageId:makeId('passage'),mode};this.financialWorkPassages.set(key,p);}return p;}
   async closeFinancialPassage(meetingId:string,membershipId:string,reviewedValues:any[]=[],approvePeers=false){
     const key=JSON.stringify([this.actorId,this.activeGroupId,meetingId,membershipId]),p=this.financialWorkPassages.get(key);if(!p)return{status:'NO_PASSAGE'};
@@ -1806,7 +1818,7 @@ export class ConnectedApplication {
     const snapshotPath='/api/v1/groups/'+encodeURIComponent(groupId)+'/financial-cells/snapshot',snapshot=await this.cached<any>(snapshotPath)??{cells:[]};
     const previous=(snapshot.cells??[]).find((x:any)=>x.meetingId===body.meetingId&&x.membershipId===body.membershipId&&x.rubricId===body.rubricId);
     if(!previous||Number(previous.cellVersion)<saved.body.cellVersion){
-      const row={...saved.body,updatedAt:saved.body.at,reviewRequired:Boolean(saved.body.actorId&&saved.body.actorId!==actorId),reviewDecision:undefined};
+      const row={...saved.body,updatedAt:saved.body.at,reviewRequired:Boolean((event as {type?:string}).type!=='FINANCIAL_CELL_PROJECTION'&&saved.body.actorId&&saved.body.actorId!==actorId),reviewDecision:undefined};
       await this.saveCached(snapshotPath,{...snapshot,cells:[...(snapshot.cells??[]).filter((x:any)=>x!==previous),row]},'SERVER');
     }
     return structuredClone(saved.body);
@@ -2054,9 +2066,7 @@ export class ConnectedApplication {
   async markGroupNotificationRead(id:string):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/notifications/${encodeURIComponent(id)}/read`,{method:'POST',body:'{}'});}
   async distributeMeetingSummary(meetingId:string):Promise<{queued:boolean;outbox:OutboxItem}>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
-    const items=await this.liveConsensus(meetingId).catch(error=>{if(this.isOffline()&&error instanceof Error&&error.message==='NETWORK_UNAVAILABLE')return[];throw error;});
-    if(items.some((x:any)=>['COLLECTING','DIVERGENT'].includes(String(x.state))))throw Error('CONSENSUS_UNRESOLVED');
-    const item=await this.queueLocal('MEETING_DISTRIBUTION_V1',{groupId:this.activeGroupId,meetingId,kind:'MEMBER_DISTRIBUTION_READY',confirmedAt:new Date().toISOString()},'meeting-distribution:'+meetingId);
+    const item=await this.queueLocal('MEETING_DISTRIBUTION_V1',{groupId:this.activeGroupId,meetingId,kind:'MEMBER_DISTRIBUTION_READY',confirmedAt:new Date().toISOString()},'meeting-distribution:'+meetingId+':'+makeId('publication'));
     if(this.isOffline())return{queued:true,outbox:item};
     const synced=await this.syncOutbox(),updated=synced.find(x=>x.id===item.id)??item;return{queued:updated.status!=='CONFIRMED',outbox:updated};
   }
@@ -2610,6 +2620,11 @@ export class ConnectedApplication {
   async transitionProgramHandover(planId:string,state:string,input:any={}):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/program-handovers/'+encodeURIComponent(planId)+'/transition',{method:'POST',body:JSON.stringify({state,...input})});}
   async economicProfile():Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/economic-profile');}
 
+  async promotionSites(action:'list'|'publish'|'reserve',input?:unknown):Promise<any>{
+    if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
+    const base='/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/promotions';
+    return this.request(base+(action==='reserve'?'/reserve':''),action==='list'?{cache:'no-store'}:{method:'POST',body:JSON.stringify(input)});
+  }
   async createStockItem(input:{sellerDiscount?:number;sku:string;name:string;quantity:number;unit?:string;unitPrice?:number;description?:string;published?:boolean;ownership?:'COMMERCIAL'|'POT_RESERVED'|'CONSIGNMENT'|'DEPOSIT_SALE';ownerRef?:string;variant?:string;availableAt?:string;availableUntil?:string;deliveryTerms?:string;currency?:string}):Promise<unknown>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/stock',{method:'POST',body:JSON.stringify(input)});}
   async marketSuppliers():Promise<any[]>{if(!this.activeGroupId)return[];const r=await this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers') as any;return r.items??[];}
   async registerMarketSupplier(input:any):Promise<any>{if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/market/suppliers',{method:'POST',body:JSON.stringify(input)});}

@@ -1,6 +1,6 @@
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 /** A scoped projection of existing cells. Drafts belonging to colleagues are never read. */
-export function openMemberSynthesis({app,selection,changed,memberName,summary,waitForEntries,tx,notify}){
+export function openMemberSynthesis({app,selection,changed,publish,memberName,summary,waitForEntries,tx,notify}){
   return new Promise(resolve=>{
     const scope=JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]),previous=document.activeElement,dialog=el('dialog',undefined,'eco-work-dialog eco-member-synthesis');
     const title=el('h2');title.id='eco-member-synthesis-title';dialog.setAttribute('aria-labelledby',title.id);title.append(document.createTextNode(tx('Synthèse du membre « ','Review member “')),el('span',memberName,'member-name'),document.createTextNode(tx(' » avant de continuer','” before continuing')));
@@ -8,6 +8,16 @@ export function openMemberSynthesis({app,selection,changed,memberName,summary,wa
     const content=el('div'),controls=el('div',undefined,'eco-work-actions'),confirm=el('button',tx('Valider la synthèse et continuer','Confirm summary and continue'),'primary'),back=el('button',tx('Revenir à la saisie','Return to entry'),'secondary'),retry=el('button',tx('Actualiser la synthèse','Refresh summary'),'secondary');
     confirm.disabled=true;back.dataset.return='1';for(const b of [confirm,back,retry])b.type='button';
     const provenance=el('p',tx('Flux enregistrés pour ce membre et cette séance. Les totaux additionnent les flux affichés ; ils ne sont ni une caisse ni une dette. Les brouillons privés des collègues restent privés.','Recorded flows for this member and meeting. Totals sum displayed flows; they are neither cash nor debt. Colleagues’ private drafts stay private.'),'hint');
+    if(publish)for(const all of [false,true]){
+      const button=el('button',all?tx('Publier pour tous','Publish for all'):tx('Publier pour ce membre','Publish for this member'),'secondary');
+      button.type='button';button.dataset.publish=all?'all':'one';
+      button.onclick=async()=>{
+        if(!valid()||committing||confirm.disabled)return;
+        const message=await publish(all,data);
+        if(message&&valid())status.textContent=message;
+      };
+      controls.append(button);
+    }
     controls.append(confirm,back,retry);dialog.append(title,status,provenance,content,controls);document.body.append(dialog);dialog.showModal();
     let data=null,closed=false,revision=0,timer=null,committing=false;
     const valid=()=>!closed&&scope===JSON.stringify([app.currentActor(),app.currentTenant(),app.activeGroup()]);

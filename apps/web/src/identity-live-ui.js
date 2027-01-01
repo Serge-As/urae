@@ -39,6 +39,10 @@ export function mountIdentityLiveUI({app,notify=()=>{},showError=console.error,c
     if(liveRoot)liveRoot.append(row('Reconnexion','Canal interrompu · reprise automatique dans '+Math.round(backoff/1000)+' s'));
   };
   const renderEvent=event=>{
+    if(event.type==='FINANCIAL_CELL_PROJECTION'){
+      if(event.targetUserId===app.currentActor())window.dispatchEvent(new CustomEvent('eco:financial-live-update',{detail:event}));
+      lastSeq=Math.max(lastSeq,Number(event.seq??0));return;
+    }
     if(event.type==='WORK_MODE_CHANGED'){workMode=event.payload?.mode??'HORS_REUNION';configureProbe();window.dispatchEvent(new CustomEvent('eco:financial-work-mode',{detail:event.payload}));}
     const card=el('article',undefined,'item');
     card.append(row('Événement',event.type),row('Heure',event.at),row('Séquence',event.seq));
@@ -123,6 +127,8 @@ export function mountIdentityLiveUI({app,notify=()=>{},showError=console.error,c
           if(msg.type==='GROUP_LIVE_SIGNAL'&&msg.event){dispatchEphemeralSignal(msg.event);return;}
           if(msg.type==='GROUP_LIVE_EVENT'&&msg.event){
             eventQueue=eventQueue.then(async()=>{
+              if(activeSocket!==socket||app.activeGroup()!==requestedGroup||String(app.currentActor?.()??'')!==requestedActor)return;
+              if(msg.event.targetUserId&&msg.event.targetUserId!==requestedActor)return;
               const seq=Number(msg.event.seq??0);
               // Sequence IDs are global to the group, but private notifications
               // are delivered only to their target. A jump (e.g. 2 -> 5) is

@@ -89,3 +89,10 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 - [x] Minimum par séance ou mois avec séance, cible, priorité, cumul des avances, date d’effet, date limite, mois ou séance de règlement. Relecture, suspension et contrôle de version. Aucune déduction de caisse.
 - [x] Précédent, suivant et choix par nom ou numéro, récapitulatif et validation des saisies. Parcours local de 55 membres, saisie annulée puis confirmée à 2 300 F et correction justifiée à 2 100 F après clôture. Contrôler le solde serveur après ces deux montants.
 - [ ] Vérifier la nouvelle révision publiée et les appareils en conditions réelles. Reprise dans tests/eco-jalons-reglement.test.mjs et tests/browser/eco-jalons-{envelope,navigation}.spec.mjs. Conserver les contrôles antérieurs. Liste unique dans le commentaire 8253825190 de la discussion 77.
+
+## 31 · 1er janvier 2027
+
+- [x] Séances des Associations et Tontines Rotatives. Les gestionnaires partagent les valeurs validées. Par défaut un gestionnaire peut publier pour une personne ou pour tous, sans vote ni clôture. L’envoi immédiat est disponible dans Choisir le mode. Reprise dans tests/browser/eco-jalons-publication.spec.mjs et tests/browser/eco-jalons-direct.spec.mjs.
+- [x] Ventes sur plusieurs sites, stock et bons nominatifs, prix, marge et bilan. Reprise dans tests/eco-jalons-campagnes.test.mjs et tests/browser/eco-jalons-campagnes.spec.mjs.
+- [x] Réutilisation contrôlée des ressources locales et reprise de l’installation interrompue. Aucune purge des saisies hors connexion.
+- [ ] Mesurer le délai sur deux téléphones et une connexion mobile réelle. La recette terrain et les engagements commerciaux sont distincts des contrôles automatiques. Suite de la liste dans la discussion 77, commentaire 8253825190.

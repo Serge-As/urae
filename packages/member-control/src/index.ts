@@ -71,6 +71,15 @@ export class MemberFinancialControlService{
   private async get(groupId:string,id:string):Promise<{record:WorkspaceRecord;notice:FinancialNotice}>{
     const ctx=this.kernel.context.get();const r=await this.repo.getWorkspaceRecord(ctx.tenantId,id);
     if(!r||r.groupId!==groupId||r.moduleId!==MODULE)throw new Error('FINANCIAL_NOTICE_NOT_FOUND');
+    if(r.tags.includes('manual-publication')&&r.data.userId===ctx.actorId){
+      const [group,membership]=await Promise.all([this.repo.getGroup(ctx.tenantId,groupId),
+        this.repo.getMembership(ctx.tenantId,groupId,String(r.data.membershipId))]);
+      if(group?.createdBy!==ctx.actorId&&!hasManagerRole(membership?.roles)){
+        const bundles=await this.repo.listWorkspaceRecords(ctx.tenantId,'FINANCE.MEMBER_BUNDLE',groupId);
+        if(!bundles.some(x=>x.status==='DONE'&&x.data.userId===ctx.actorId&&x.data.membershipId===r.data.membershipId&&
+          JSON.parse(String(x.data.noticeIdsJson??'[]')).includes(id)))throw Error('FINANCIAL_NOTICE_NOT_FOUND');
+      }
+    }
     return{record:r,notice:toNotice(r)};
   }
   private async save(record:WorkspaceRecord,notice:FinancialNotice,action:string):Promise<FinancialNotice>{
@@ -80,7 +89,7 @@ export class MemberFinancialControlService{
     await this.repo.saveAudit(audit);return structuredClone(notice);
   }
 
-  async create(input:{groupId:string;membershipId:string;entry:LedgerEntry;operationType:string;amount:number;currency:string;rubricId?:string;meetingId?:string;previousSituation?:number;newSituation?:number;previousAmount?:number;newAmount?:number;correctionReason?:string;selfBenefit?:boolean;requiresIndependentReview?:boolean;cellVersion?:number;serverReceivedAt?:string}):Promise<FinancialNotice>{
+  async create(input:{deferred?:boolean;groupId:string;membershipId:string;entry:LedgerEntry;operationType:string;amount:number;currency:string;rubricId?:string;meetingId?:string;previousSituation?:number;newSituation?:number;previousAmount?:number;newAmount?:number;correctionReason?:string;selfBenefit?:boolean;requiresIndependentReview?:boolean;cellVersion?:number;serverReceivedAt?:string}):Promise<FinancialNotice>{
     const ctx=this.kernel.context.get(),m=await this.membership(input.groupId,input.membershipId);
     const id=noticeId(input.groupId,input.membershipId,input.entry.id),existing=await this.repo.getWorkspaceRecord(ctx.tenantId,id);
     if(existing)return toNotice(existing);
@@ -94,7 +103,7 @@ export class MemberFinancialControlService{
     const received=input.serverReceivedAt&&Number.isFinite(Date.parse(input.serverReceivedAt))&&Date.parse(input.serverReceivedAt)<=Date.parse(stamp)?new Date(input.serverReceivedAt).toISOString():stamp;
     const due=previous.map(n=>n.reviewDueAt).filter((x):x is string=>Boolean(x)).sort()[0]??new Date(Date.parse(received)+48*3600000).toISOString();
     const notice:FinancialNotice={id,groupId:input.groupId,membershipId:m.id,userId:m.userId,ledgerEntryId:input.entry.id,operationType:input.operationType,amount:input.amount,currency:input.currency,rubricId:input.rubricId,meetingId:input.meetingId,previousSituation:input.previousSituation,newSituation:input.newSituation,previousAmount:input.previousAmount,newAmount:input.newAmount,correctionReason:input.correctionReason,selfBenefit,requiresIndependentReview,reviewDueAt:requiresIndependentReview?due:undefined,reviewState:sole?'SOLE_MANAGER':requiresIndependentReview?'PENDING':undefined,serverReceivedAt:received,cellVersion:input.cellVersion,authorId:input.entry.createdBy,authorRoles:[...(members.find(x=>x.userId===input.entry.createdBy)?.roles??ctx.groupRoles)],createdAt:stamp,memberState:'NOTIFIED',disputeState:requiresIndependentReview?'UNDER_REVIEW':'NO_RESERVE',version:1,updatedAt:stamp};
-    const record:WorkspaceRecord={id,tenantId:ctx.tenantId,groupId:input.groupId,moduleId:MODULE,title:'Avis financier membre',summary:'Une opération a modifié votre situation. Vérifiez-la.',status:'ACTIVE',tags:['financial-notice','member-control'],data:dataFor(notice),createdBy:input.entry.createdBy,createdAt:stamp,updatedAt:stamp};
+    const record:WorkspaceRecord={id,tenantId:ctx.tenantId,groupId:input.groupId,moduleId:MODULE,title:'Avis financier membre',summary:'Une opération a modifié votre situation. Vérifiez-la.',status:'ACTIVE',tags:['financial-notice','member-control',...(input.deferred?['manual-publication']:[])],data:dataFor(notice),createdBy:input.entry.createdBy,createdAt:stamp,updatedAt:stamp};
     await this.repo.saveWorkspaceRecord(record);
     const audit=this.kernel.audit.append({tenantId:ctx.tenantId,actorId:input.entry.createdBy,action:'MEMBER_FINANCIAL_NOTICE_CREATED',targetType:'financial_notice',targetId:id,requestId:ctx.requestId,metadata:{ledgerEntryId:input.entry.id,membershipId:m.id,selfBenefit,requiresIndependentReview}});
     await this.repo.saveAudit(audit);

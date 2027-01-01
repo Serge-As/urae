@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {FinancialWorkCoordinator} from '../.build/workers/api/src/financial-work.js';
+import {GroupLiveHub} from '../.build/workers/api/src/group-live-hub.js';
+const setup=()=>{let at=100000;const rows=new Map();let alarm=null;const storage={get:async k=>structuredClone(rows.get(k)),put:async(k,v)=>{rows.set(k,structuredClone(v));},list:async({prefix='',startAfter='',limit=1000}={})=>new Map([...rows].filter(([k])=>k.startsWith(prefix)&&k>startAfter).sort(([a],[b])=>a.localeCompare(b)).slice(0,limit).map(([k,v])=>[k,structuredClone(v)])),setAlarm:async n=>{alarm=n;},getAlarm:async()=>alarm,deleteAlarm:async()=>{alarm=null;}};return{storage,work:new FinancialWorkCoordinator(storage,()=>at),advance:n=>{at+=n;},alarm:()=>alarm};};
+const scope={tenantId:'tenant',groupId:'group',meetingId:'meeting',actorId:'manager-a'};
+const op={...scope,membershipId:'member',userId:'user',operationId:'op1',noticeId:'notice1',rubricId:'rubric',commandId:'cmd1',passageId:'p1'};
+test('Une synthèse privée attend la décision individuelle même après clôture des passages, pause et attente prolongée',async()=>{
+  const x=setup();
+  await x.work.choose({...scope,mode:'REUNION',distribution:'SYNTHESIS'});
+  await x.work.operation(op);
+  await x.work.operation({...op,actorId:'manager-b',operationId:'op2',noticeId:'notice2',passageId:'p2'});
+  const pending=()=>x.work.pending('tenant','group','meeting');
+  assert.equal((await pending()).length,1);
+  assert.equal((await x.work.pending('tenant','elsewhere','meeting')).length,0);
+  assert.equal((await x.work.pending('tenant','group','elsewhere')).length,0);
+  assert.equal((await x.work.pending('tenant','group','meeting','other')).length,0);
+  await x.work.pause('meeting','manager-a');
+  x.advance(86400000);
+  assert.deepEqual(await x.work.due(),[]);
+  assert.equal(x.alarm(),null);
+  const [b]=await pending();
+  assert.deepEqual(b.operationIds,['op1','op2']);
+  await x.work.delivered({...b,publishedBy:'manager-b'});
+  assert.deepEqual(await pending(),[]);
+  await x.work.operation({...op,operationId:'op3',noticeId:'notice3'});
+  const [next]=await pending();
+  assert.notEqual(next.revision,b.revision);
+  assert.equal(next.version,2);
+  await x.work.delivered(b);
+  assert.equal((await pending()).length,1);
+});
+test('Le mode par défaut du serveur ne publie pas automatiquement. Une ancienne révision ne peut pas diffuser une correction',async()=>{
+  const x=setup(),hub=new GroupLiveHub({storage:x.storage},{});
+  const post=async(action,body)=>hub.fetch(new Request('https://group-live.internal/financial-work/'+action,{
+    method:'POST',body:JSON.stringify({...scope,...body})
+  })).then(r=>r.json());
+  const result=await post('mode',{mode:'HORS_REUNION'});
+  assert.equal(result.context.distribution,'SYNTHESIS');
+  await post('operation',op);
+  const {items}=await post('pending',{});
+  assert.equal(items.length,1);
+  assert.ok(items[0].revision);
+  assert.equal((await post('publish',{})).error,'PUBLICATION_SCOPE_REQUIRED');
+  await post('operation',{...op,operationId:'op2'});
+  assert.equal((await post('publish',{membershipId:op.membershipId,revision:items[0].revision})).error,'PUBLICATION_CHANGED');
+  assert.equal((await post('publish',{all:true})).failed.length,1);
+  assert.equal((await post('pending',{})).items.length,1);
+  assert.equal((await post('mode',{mode:'REUNION',distribution:'INVALID',requestChange:true,expectedModeVersion:1})).error,'INVALID_DISTRIBUTION');
+});

@@ -11,7 +11,9 @@ export interface FinancialWorkStorage{
   list<T=unknown>(options?:{prefix?:string;startAfter?:string;limit?:number}):Promise<Map<string,T>>;
   setAlarm?(at:number):Promise<void>;getAlarm?():Promise<number|null>;deleteAlarm?():Promise<void>;
 }
+export type MemberDistribution='SYNTHESIS'|'IMMEDIATE';
 export interface FinancialWorkContext{
+  distribution?:MemberDistribution;
   workSessionId:string;tenantId:string;groupId:string;meetingId:string;mode:FinancialWorkMode;modeVersion:number;
   changedAt:string;changedBy:string;paused:boolean;
 }
@@ -19,7 +21,8 @@ interface Passage{
   id:string;meetingId:string;membershipId:string;actorId:string;deviceId:string;expiresAt:number;
   closeRequestedAt?:number;closed:boolean;terminalCommandIds:string[];reviewedValues?:Array<{rubricId:string;amount:number;cellVersion?:number}>;
 }
-interface Bundle{
+export interface Bundle{
+  manual?:boolean;publishedBy?:string;revision?:string;
   id:string;version:number;tenantId:string;groupId:string;meetingId:string;membershipId:string;userId:string;
   operationIds:string[];noticeIds:string[];rubricIds:string[];terminalCommands:string[];passageIds:string[];
   firstCommittedAt:number;lastCommittedAt:number;dueAt?:number;dispatched:boolean;partial?:boolean;retryAt?:number;retryAttempts?:number;sealed?:boolean;superseded?:boolean;
@@ -36,13 +39,14 @@ const bundleKey=(meetingId:string,membershipId:string)=>'work:bundle:'+encodeURI
 export class FinancialWorkCoordinator{
   constructor(private storage:FinancialWorkStorage,private clock:()=>number=Date.now){}
   async context(meetingId:string){return this.storage.get<FinancialWorkContext>(contextKey(meetingId));}
-  async choose(input:{tenantId:string;groupId:string;meetingId:string;actorId:string;mode:FinancialWorkMode;expectedModeVersion?:number;requestChange?:boolean}){
+  async choose(input:{tenantId:string;groupId:string;meetingId:string;actorId:string;mode:FinancialWorkMode;distribution?:MemberDistribution;expectedModeVersion?:number;requestChange?:boolean}){
     if(!['REUNION','HORS_REUNION'].includes(input.mode))throw Error('INVALID_WORK_MODE');
+    if(input.distribution!==undefined&&!['SYNTHESIS','IMMEDIATE'].includes(input.distribution))throw Error('INVALID_DISTRIBUTION');
     const old=await this.context(input.meetingId);
     if(old&&(old.tenantId!==input.tenantId||old.groupId!==input.groupId))throw Error('WORK_SCOPE_MISMATCH');
     if(old&&!input.requestChange)return{context:old,joined:true,requestedMode:input.mode};
     if(old&&input.expectedModeVersion!==old.modeVersion)throw Error('WORK_MODE_CHANGED');
-    const context:FinancialWorkContext={workSessionId:old?.workSessionId??id(),tenantId:input.tenantId,groupId:input.groupId,meetingId:input.meetingId,mode:input.mode,modeVersion:(old?.modeVersion??0)+1,changedAt:new Date(this.clock()).toISOString(),changedBy:input.actorId,paused:false};
+    const context:FinancialWorkContext={workSessionId:old?.workSessionId??id(),tenantId:input.tenantId,groupId:input.groupId,meetingId:input.meetingId,mode:input.mode,distribution:input.distribution??old?.distribution,modeVersion:(old?.modeVersion??0)+1,changedAt:new Date(this.clock()).toISOString(),changedBy:input.actorId,paused:false};
     await this.storage.put(contextKey(input.meetingId),context);
     if(old&&old.mode!==context.mode){
       for(const [key,b] of await this.storage.list<Bundle>({prefix:'work:bundle:'}))if(b.meetingId===input.meetingId&&!b.dispatched){b.dueAt=context.mode==='REUNION'?undefined:this.clock()+120000;await this.storage.put(key,b);}
@@ -66,13 +70,15 @@ export class FinancialWorkCoordinator{
     if(p.meetingId!==input.meetingId||p.membershipId!==input.membershipId||p.actorId!==input.actorId)throw Error('PASSAGE_SCOPE_MISMATCH');
     p.terminalCommandIds=distinct(p.terminalCommandIds.concat(input.commandId));await this.storage.put(key,p);await this.schedule();
   }
-  async operation(input:{tenantId:string;groupId:string;meetingId:string;membershipId:string;userId:string;actorId:string;operationId:string;noticeId?:string;rubricId:string;commandId?:string;passageId?:string;deviceId?:string}){
+  async operation(input:{tenantId:string;groupId:string;meetingId:string;membershipId:string;userId:string;actorId:string;operationId:string;manual?:boolean;noticeId?:string;rubricId:string;commandId?:string;passageId?:string;deviceId?:string}){
     const now=this.clock(),key=bundleKey(input.meetingId,input.membershipId),old=await this.storage.get<Bundle>(key);
     if(old?.operationIds.includes(input.operationId))return old;
     const context=await this.context(input.meetingId);
     if(context&&(context.tenantId!==input.tenantId||context.groupId!==input.groupId))throw Error('WORK_SCOPE_MISMATCH');
     if(old?.sealed&&!old.dispatched){old.superseded=true;await this.storage.put('work:delivery:'+old.id+':'+old.version,old);}
     const b:Bundle=old&&!old.dispatched&&!old.sealed?old:{id:old?.id??id(),version:(old?.version??0)+1,tenantId:input.tenantId,groupId:input.groupId,meetingId:input.meetingId,membershipId:input.membershipId,userId:input.userId,operationIds:[...(old?.operationIds??[])],noticeIds:[...(old?.noticeIds??[])],rubricIds:[...(old?.rubricIds??[])],terminalCommands:[...(old?.terminalCommands??[])],passageIds:[],firstCommittedAt:now,lastCommittedAt:now,dispatched:false};
+    b.manual=Boolean(b.manual||input.manual||context?.distribution==='SYNTHESIS');
+    b.revision=id();
     b.operationIds=distinct(b.operationIds.concat(input.operationId));b.noticeIds=distinct(b.noticeIds.concat(input.noticeId??''));b.rubricIds=distinct(b.rubricIds.concat(input.rubricId));b.terminalCommands=distinct(b.terminalCommands.concat(input.commandId??''));b.lastCommittedAt=now;
     let p= input.passageId?await this.storage.get<Passage>(passageKey(input.passageId)):undefined;
     if(!p){const active=await this.activity({meetingId:input.meetingId,membershipId:input.membershipId,actorId:input.actorId,deviceId:input.deviceId,passageId:input.passageId,meaningful:true});p=await this.storage.get<Passage>(passageKey(active.passageId));}
@@ -98,7 +104,17 @@ export class FinancialWorkCoordinator{
     for(const p of (await this.storage.list<Passage>({prefix:'work:passage:'})).values())if(p.meetingId===meetingId&&!p.closed)await this.close({meetingId,membershipId:p.membershipId,actorId:p.actorId,passageId:p.id,terminalCommandIds:p.terminalCommandIds});
     await this.schedule();return context;
   }
+  // A publication is a read of committed operations. It never closes a
+  // passage or signs a review for another manager. Capture the exact revision
+  // so a second click cannot accidentally release a subsequent correction.
+  async pending(tenantId:string,groupId:string,meetingId:string,membershipId?:string){
+    const rows=membershipId?[await this.storage.get<Bundle>(bundleKey(meetingId,membershipId))]
+      :[...(await this.storage.list<Bundle>({prefix:'work:bundle:'})).values()];
+    return rows.filter((b):b is Bundle=>!!b&&b.tenantId===tenantId&&b.groupId===groupId&&b.meetingId===meetingId&&
+      (!membershipId||b.membershipId===membershipId)&&!b.dispatched&&!b.superseded&&!!b.manual);
+  }
   private async readiness(b:Bundle){
+    if(b.manual)return {ready:false,next:Infinity,partial:false};
     const now=this.clock(),ps=await Promise.all(b.passageIds.map(x=>this.storage.get<Passage>(passageKey(x))));
     const active=ps.some(p=>p&&!p.closed&&p.expiresAt>now),closures=ps.filter(p=>p?.closeRequestedAt!==undefined) as Passage[];
     const missing=closures.some(p=>((p as Passage&{closingManifest?:string[]}).closingManifest??[]).some(x=>!p.terminalCommandIds.includes(x)&&!b.terminalCommands.includes(x)));
@@ -118,7 +134,11 @@ export class FinancialWorkCoordinator{
     }
     return out;
   }
-  async delivered(b:Bundle){const key=bundleKey(b.meetingId,b.membershipId),now=await this.storage.get<Bundle>(key);if(now?.version===b.version){now.dispatched=true;now.partial=b.partial;now.retryAt=undefined;await this.storage.put(key,now);await this.storage.put('work:delivery:'+b.id+':'+b.version,now);}await this.schedule();}
+  async sealPublication(b:Bundle){
+    if(!b.manual||!b.publishedBy||b.dispatched)throw Error('PUBLICATION_REQUIRED');
+    await this.storage.put(bundleKey(b.meetingId,b.membershipId),{...b,sealed:true});
+  }
+  async delivered(b:Bundle){const key=bundleKey(b.meetingId,b.membershipId),now=await this.storage.get<Bundle>(key);if(now?.version===b.version){now.dispatched=true;now.partial=b.partial;now.publishedBy=b.publishedBy;now.retryAt=undefined;await this.storage.put(key,now);await this.storage.put('work:delivery:'+b.id+':'+b.version,now);}await this.schedule();}
   async deliveryFailed(b:Bundle){const key=bundleKey(b.meetingId,b.membershipId),now=await this.storage.get<Bundle>(key);if(now?.version===b.version){now.retryAttempts=(now.retryAttempts??0)+1;now.retryAt=this.clock()+Math.min(300000,1000*2**Math.min(now.retryAttempts,9));await this.storage.put(key,now);await this.storage.put('work:delivery:'+b.id+':'+b.version,now);}await this.schedule();}
   async schedule(){
     if(!this.storage.setAlarm)return;
@@ -134,12 +154,26 @@ export class FinancialWorkCoordinator{
 export async function deliverFinancialBundle(db:D1DatabaseLike,b:Bundle){
   const repo=new D1PlatformRepository(db),group=await repo.getGroup(b.tenantId,b.groupId);if(!group)throw Error('GROUP_NOT_FOUND');
   const kernel=new PlatformKernel();kernel.context.set({tenantId:b.tenantId,actorId:group.createdBy,activeGroupId:b.groupId,groupRoles:['founder'],mandateIds:[],deviceId:'server-financial-digest',sessionId:'server-financial-digest',requestId:id(),locale:'fr',timezone:'Africa/Douala',connectivity:'online'});
-  const envelope=new MemberEnvelopeService(repo,kernel,new LedgerService(repo,kernel)),candidate=await envelope.passageSummary(b.groupId,b.meetingId,b.membershipId,b.rubricIds);
+  const envelope=new MemberEnvelopeService(repo,kernel,new LedgerService(repo,kernel)),candidate=await envelope.passageSummary(b.groupId,b.meetingId,b.membershipId,b.rubricIds,false,true);
   if(candidate.userId!==b.userId)throw Error('BUNDLE_RECIPIENT_CHANGED');
-  if(candidate.lines.some(x=>!x.noticeId||!b.noticeIds.includes(x.noticeId)))throw Error('BUNDLE_SOURCE_NOT_READY');
+  if(candidate.lines.length!==new Set(b.rubricIds).size||candidate.lines.some(x=>!x.noticeId||!b.noticeIds.includes(x.noticeId)))throw Error('BUNDLE_SOURCE_NOT_READY');
+  if(b.manual){
+    if(!b.publishedBy)throw Error('PUBLICATION_REQUIRED');
+    const member=await repo.getMembership(b.tenantId,b.groupId,b.membershipId);
+    if(!member||member.status!=='active'||member.userId!==b.userId)throw Error('BUNDLE_RECIPIENT_CHANGED');
+    const controls=await repo.listWorkspaceRecords(b.tenantId,'FINANCE.MEMBER_CONTROL',b.groupId);
+    const byId=new Map(controls.map(r=>[r.id,r.data]));
+    for(const line of candidate.lines){
+      const source=byId.get(line.noticeId);
+      if(!source||source.membershipId!==b.membershipId||source.meetingId!==b.meetingId||source.rubricId!==line.rubricId||
+        (source.cellVersion!=null&&Number(source.cellVersion)>line.cellVersion)||
+        (source.cellVersion!=null&&source.newAmount!=null&&Number(source.newAmount)!==Math.abs(line.current)))throw Error('PUBLICATION_CHANGED');
+    }
+  }
   const recordId='financial_bundle_'+b.id+'_v'+b.version,at=new Date().toISOString(),existing=await repo.getWorkspaceRecord(b.tenantId,recordId);
-  const snapshot=existing?JSON.parse(String(existing.data.snapshotJson)):candidate;
-  if(!existing)await repo.saveWorkspaceRecord({id:recordId,tenantId:b.tenantId,groupId:b.groupId,moduleId:'FINANCE.MEMBER_BUNDLE',title:'Synthèse privée de séance',summary:snapshot.meetingTitle,status:'DONE',tags:['member-bundle','member:'+b.membershipId],data:{bundleId:b.id,bundleVersion:b.version,membershipId:b.membershipId,userId:b.userId,meetingId:b.meetingId,snapshotJson:JSON.stringify(snapshot),operationIdsJson:JSON.stringify(b.operationIds),noticeIdsJson:JSON.stringify(b.noticeIds),partial:Boolean(b.partial),memberState:'NOTIFIED'},createdBy:group.createdBy,createdAt:at,updatedAt:at});
-  const notification=await new NotificationService(repo,kernel).publish(b.groupId,{title:'Votre récapitulatif de séance est disponible',message:snapshot.meetingTitle+' · '+snapshot.lines.length+' rubriques regroupées. Consultez les montants enregistrés ; vous pouvez confirmer votre lecture ou contester une ligne.',channels:['IN_APP','WEB_PUSH'],audience:'SELECTED',selectedMembershipIds:[b.membershipId],priority:'NORMAL',idempotencyKey:'member-bundle:'+b.id+':v'+b.version,action:{view:'members',membershipId:b.membershipId,meetingId:b.meetingId,entityKind:'FINANCIAL_BUNDLE',entityId:recordId,label:'Voir ma synthèse'}});
-  return{recordId,notificationId:notification.id,userId:b.userId,membershipId:b.membershipId,meetingId:b.meetingId,bundleId:b.id,bundleVersion:b.version,partial:Boolean(b.partial)};
+  if(existing&&String(existing.data.noticeIdsJson)!==JSON.stringify(b.noticeIds))throw Error('PUBLICATION_CHANGED');
+  const snapshot:typeof candidate=existing?JSON.parse(String(existing.data.snapshotJson)):candidate;
+  if(!existing)await repo.saveWorkspaceRecord({id:recordId,tenantId:b.tenantId,groupId:b.groupId,moduleId:'FINANCE.MEMBER_BUNDLE',title:'Synthèse privée de séance',summary:snapshot.meetingTitle,status:'DONE',tags:['member-bundle','member:'+b.membershipId],data:{bundleId:b.id,bundleVersion:b.version,membershipId:b.membershipId,userId:b.userId,meetingId:b.meetingId,snapshotJson:JSON.stringify(snapshot),operationIdsJson:JSON.stringify(b.operationIds),noticeIdsJson:JSON.stringify(b.noticeIds),partial:Boolean(b.partial),memberState:'NOTIFIED'},createdBy:b.publishedBy??group.createdBy,createdAt:at,updatedAt:at});
+  const notification=await new NotificationService(repo,kernel).publish(b.groupId,{title:'Votre récapitulatif de séance est disponible',message:snapshot.meetingTitle+' · '+snapshot.lines.length+' rubriques regroupées. Consultez les montants enregistrés. Vous pouvez confirmer votre lecture ou contester une ligne.',channels:['IN_APP','WEB_PUSH'],audience:'SELECTED',selectedMembershipIds:[b.membershipId],priority:'NORMAL',idempotencyKey:'member-bundle:'+b.id+':v'+b.version,action:{view:'members',membershipId:b.membershipId,meetingId:b.meetingId,entityKind:'FINANCIAL_BUNDLE',entityId:recordId,label:'Voir ma synthèse'}});
+  return{lines:snapshot.lines,recordId,notificationId:notification.id,userId:b.userId,membershipId:b.membershipId,meetingId:b.meetingId,bundleId:b.id,bundleVersion:b.version,partial:Boolean(b.partial)};
 }

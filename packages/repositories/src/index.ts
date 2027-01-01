@@ -116,9 +116,22 @@ function validateCreatedStock(plan:MarketRecordMutationPlan){
  if(!x||!e||!m||r.data.marketKind!=='STOCK_ITEM'||x.data.marketKind!=='STOCK_ITEM'||x.moduleId!=='MARKETPLACE.CORE'||x.tenantId!==r.tenantId||x.groupId!==r.groupId||marketScope(x)!==marketScope(r)||x.id===r.id||!x.tags.includes('market-engine')||Number(x.data.version)!==1||!Number.isSafeInteger(x.data.quantity)||Number(x.data.quantity)<=0||Number(x.data.reserved)!==0||e.tenantId!==x.tenantId||e.subjectId!==x.id||e.data.sourceId!==r.id||e.data.marketScopeId!==marketScope(r)||m.type!=='MARKET_STOCK_MOVEMENT'||e.type!=='MARKET_STOCK_MOVEMENT'||m.data.kind!=='HARVEST_TRANSFORMATION'||e.data.kind!=='HARVEST_OUTPUT')throw Error('MARKET_CONVERSION_PLAN_INVALID');
 }
 
+type PromotionEntry={record:WorkspaceRecord;movement:EvidenceRecord};
+function validatePromotionEntries(entries:PromotionEntry[]){
+ const first=entries[0]?.record;
+ if(!first||entries.length>30||new Set(entries.map(x=>x.record.id)).size!==entries.length||new Set(entries.map(x=>x.movement.id)).size!==entries.length)throw Error('PROMOTION_SITES');
+ for(const {record:r,movement:e} of entries){
+   if(!r.groupId||r.tenantId!==first.tenantId||r.groupId!==first.groupId||r.createdBy!==first.createdBy||r.data.marketScopeId!==r.groupId||
+      r.moduleId!=='MARKETPLACE.CORE'||r.data.marketKind!=='STOCK_ITEM'||!r.data.promotionCode||r.data.promotionCode!==first.data.promotionCode||
+      e.subjectId!==r.id||e.tenantId!==r.tenantId||e.createdBy!==r.createdBy||e.type!=='MARKET_STOCK_MOVEMENT'||e.data.groupId!==r.groupId||
+      e.data.quantityDelta!==r.data.quantity||e.data.kind!=='INITIAL'||r.data.quantity!==r.data.promotionLimit||r.data.reserved!==0)throw Error('PROMOTION_PLAN');
+ }
+}
+
 export interface NotificationInsertResult {record:WorkspaceRecord;inserted:boolean;}
 
 export interface PlatformRepository {
+  commitPromotionEntries(entries:PromotionEntry[],signature:string):void|Promise<void>;
   commitMarketRecordMutation(plan:MarketRecordMutationPlan):WorkspaceRecord|Promise<WorkspaceRecord>;
   commitWorkspaceRecordRevision(record:WorkspaceRecord,expectedVersion:number):WorkspaceRecord|Promise<WorkspaceRecord>;
   commitFinancialOperation(operation: FinancialOperation): FinancialOperation | Promise<FinancialOperation>;
@@ -275,6 +288,13 @@ export class InMemoryPlatformRepository implements PlatformRepository {
   }
 
   commitWorkspaceRecordRevision(record:WorkspaceRecord,expectedVersion:number){return this.commitMarketRecordMutation({record,expectedVersion});}
+  commitPromotionEntries(entries:PromotionEntry[],signature:string){
+    validatePromotionEntries(entries);
+    const a=entries[0]!.record;
+    if([...this.workspaceRecords.values()].some(r=>r.tenantId===a.tenantId&&r.groupId===a.groupId&&r.data.promotionCode===a.data.promotionCode&&r.data.marketKind==='STOCK_ITEM'&&r.data.promotionSignature!==signature))throw Error('PROMOTION_TERMS');
+    if(entries.some(x=>this.workspaceRecords.has(x.record.id)||this.evidences.has(x.movement.id)))throw Error('PROMOTION_DUPLICATE_SITE');
+    for(const {record,movement} of entries){this.saveWorkspaceRecord(record);this.saveEvidence(movement);}
+  }
   commitMarketRecordMutation(plan:MarketRecordMutationPlan):WorkspaceRecord{
     validateCreatedStock(plan);if(plan.createdStock&&this.workspaceRecords.has(plan.createdStock.id))throw Error('MARKET_IDEMPOTENCY_CONFLICT');
     const current=this.workspaceRecords.get(plan.record.id);
@@ -693,6 +713,16 @@ export class D1PlatformRepository implements PlatformRepository {
   }
 
   commitWorkspaceRecordRevision(record:WorkspaceRecord,expectedVersion:number){return this.commitMarketRecordMutation({record,expectedVersion});}
+  async commitPromotionEntries(entries:PromotionEntry[],signature:string){
+    validatePromotionEntries(entries);
+    const statements=entries.flatMap(({record:r,movement:e})=>[
+      // Any conflicting site or terms cancels the entire batch, including its initial movements.
+      this.db.prepare("INSERT INTO platform_records(record_type,record_id,tenant_id,group_id,assignee_id,idempotency_key,data_json,updated_at) VALUES('workspace_record',?,?,?,?,NULL,(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM platform_records WHERE tenant_id=? AND group_id=? AND record_type='workspace_record' AND json_extract(data_json,'$.data.marketKind')='STOCK_ITEM' AND json_extract(data_json,'$.data.promotionCode')=? AND json_extract(data_json,'$.data.promotionSignature')<>?)),?)")
+       .bind(r.id,r.tenantId,r.groupId!,r.createdBy,JSON.stringify(r),r.tenantId,r.groupId!,r.data.promotionCode,signature,r.updatedAt),
+      this.db.prepare("INSERT INTO platform_records(record_type,record_id,tenant_id,group_id,assignee_id,idempotency_key,data_json,updated_at) VALUES('evidence',?,?,?,?,?,?,?)").bind(e.id,e.tenantId,r.groupId!,null,e.id,JSON.stringify(e),e.createdAt)
+    ]);
+    await this.db.batch(statements);
+  }
   async commitMarketRecordMutation(plan:MarketRecordMutationPlan):Promise<WorkspaceRecord>{
     validateCreatedStock(plan);
     const r=plan.record,m=plan.movement;
