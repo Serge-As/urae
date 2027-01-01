@@ -78,3 +78,8 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 - [x] Simulation privée hors réseau. Épargne, prêts, dettes, cotisations, tontines, intérêts et enveloppes. Propositions de séance vers les brouillons modifiables du gestionnaire, validation dans la feuille.
 - [ ] Vérifier les rappels calendrier sur les appareils cibles, la livraison publique et les groupes pilotes. Ne pas activer les paiements.
 - Reprise technique dans tests/eco-jalons-groupes.test.mjs et tests/browser/eco-jalons-groupes.spec.mjs. La liste partagée est dans le commentaire 8253825190 de la discussion 77.
+
+## 31 décembre · Continuité sur téléphone
+- [x] Accueil du groupe à 360 px. Après le blocage de la révision 5de8646 sur le seuil de 900 px, le raccourci passe dans Mon Eco. Rejeu WebKit local réussi sans changer le test.
+- [x] Réglages. Espace estimé, conservation, brouillons, conflits, périmètre des copies et vérification séparée dans Eco Vault. Charger la table des capacités à son ouverture.
+- [ ] Contrôler la version publique, puis les appareils des groupes pilotes. La référence antérieure en ligne est 19f8c480.

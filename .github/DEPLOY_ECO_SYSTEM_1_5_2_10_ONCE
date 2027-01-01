@@ -5,7 +5,7 @@ mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
 baseline_source: 19f8c480cc128ccb58efd943e5a5ff9df16ae536
 qualification: complete governed CI, Chromium and WebKit on exact source
-scope: group setup, register intake, manager handover, isolated projections, meeting plans, home shortcuts and startup speed
+scope: mobile group cash visibility, local capacity, safe recovery and meeting continuity
 backup_scope: D1_AND_EXACT_SOURCE_ONLY
 real_money_enabled: false
 field_acceptance: NOT_ACCEPTED

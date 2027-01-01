@@ -1,5 +1,5 @@
 // A new cache identity is mandatory, even for a patch-level app release.
-const CACHE = 'eco-system-v15245-groupes-20261231';
+const CACHE = 'eco-system-v15245-groupe-mobile-20261231';
 const PREVIOUS_CACHE = 'eco-system-v15245-navigation-20261231';
 const PRIOR_REPRISE_CACHE = 'eco-system-v15245-reprise-20261231';
 const PRIOR_JALONS_CACHE = 'eco-system-v15245-jalons-20261230';

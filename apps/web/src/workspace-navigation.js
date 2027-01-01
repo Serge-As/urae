@@ -24,16 +24,16 @@ export function mountWorkspaceNavigation({getScope=()=>'',navigate=()=>{}}={}){
     select(keys[event.key==='Home'?0:event.key==='End'?keys.length-1:(i+(event.key==='ArrowRight'?1:-1)+keys.length)%keys.length],{focus:true});
   });
   const classify=node=>{
-    if(!(node instanceof Element)||node===nav||node.dataset.cockpitPanel||node.id==='ecoMeetingShortcut'||node.classList.contains('cockpit-welcome')||node.dataset.ecoVisualMedia==='HOME_HERO')return;
+    if(!(node instanceof Element)||node===nav||node.dataset.cockpitPanel||node.classList.contains('cockpit-welcome')||node.dataset.ecoVisualMedia==='HOME_HERO')return;
     const id=node.id;
     const key=['groupHomePanel','roleDashboardsCenter'].includes(id)?'groups'
       :['ecoPulsePanel','anticipationCenter','anticipationPanel'].includes(id)?'opportunities'
       :id==='uiModePanel'||id==='universeCards'||node.classList.contains('cahier-banner')||node.querySelector(':scope > .quick-grid')?'services'
-      :id==='ecoCockpitWorkbench'||id==='personalCockpitPanel'||id==='urgentNotificationsPanel'||node.matches('.cockpit-workbench,.cockpit-launchpad,.two-col')?'overview':'services';
+      :id==='ecoMeetingShortcut'||id==='ecoCockpitWorkbench'||id==='personalCockpitPanel'||id==='urgentNotificationsPanel'||node.matches('.cockpit-workbench,.cockpit-launchpad,.two-col')?'overview':'services';
     panels.get(key).append(node);
   };
   for(const node of [...dashboard.children])classify(node);
-  (document.getElementById('ecoMeetingShortcut')??dashboard.querySelector('.cockpit-welcome'))?.after(nav);
+  dashboard.querySelector('.cockpit-welcome')?.after(nav);
   for(const panel of panels.values())dashboard.append(panel);
   const commerce=el('section',null,'panel cockpit-intents');
   commerce.append(el('span','J’AI UN PROJET · J’AI UNE OFFRE · JE CHERCHE','eyebrow'),el('h2','Faites circuler vos possibilités'));

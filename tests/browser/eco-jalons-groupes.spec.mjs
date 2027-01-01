@@ -32,6 +32,34 @@ test('Express · Tontine Rotative de douze parts sur dix séances',async({page})
  const id=await start(page,'quick','r'+Date.now(),true);
  const list=await api(page,'/api/v1/groups/'+id+'/rubrics','GET',undefined,id);
  expect(list.find(x=>x.name==='Tontine')?.activityPlan).toMatchObject({shareCount:12,sessions:10});
+  await page.locator('#mainNav [data-view=settings]').click();
+  const settings=page.locator('#localRecoveryWorkspace');
+  await expect(settings.locator('tbody tr')).toHaveCount(0);
+  await settings.locator('summary').first().click({timeout:12000});
+  await expect.poll(()=>settings.locator('tbody tr').count()).toBeGreaterThan(0);
+  await settings.locator('#ecoCapacityRead').click();
+  await expect(settings.locator('#ecoCapacity [role=status]')).toContainText('Eco Vault');
+  await settings.locator('#ecoCapacityVault').click();
+  const vault=page.locator('#ecoVaultPanel');
+  await expect(vault).toBeVisible({timeout:12000});
+  const before=await api(page,'/api/v1/groups/'+id+'/ledger','GET',undefined,id);
+  await page.context().setOffline(true);
+  try{
+    await vault.locator('input[type=password]').fill('Qualification-local-2026!');
+    const file=page.waitForEvent('download',{timeout:18000});
+    await vault.getByText('Créer un Eco Vault',{exact:true}).click();
+    const saved=await file;
+    const chunk=await (await import('node:fs/promises')).readFile(await saved.path());
+    const {openEcoVault}=await import('../../.build/packages/offline-sovereign/src/index.js');
+    const verified=await openEcoVault('Qualification-local-2026!',chunk.toString('utf8'));
+    expect(verified.snapshot.groupId).toBe(id);
+    await expect(vault.locator('input[type=password]')).toHaveValue('Qualification-local-2026!');
+    await vault.locator('input[type=file]').setInputFiles({name:'copie.ecovault',mimeType:'text/plain',buffer:chunk});
+    await vault.locator('#ecoVaultVerify').click();
+    await expect(vault.locator('[role=status]')).toContainText('Groupe actif.',{timeout:12000});
+    await expect(vault.locator('[role=status]')).toContainText('Aucune restauration effectuée.');
+  }finally{await page.context().setOffline(false)}
+  expect((await api(page,'/api/v1/groups/'+id+'/ledger','GET',undefined,id)).summary).toEqual(before.summary);
 });
 test('Express · reprise de registre, ouverture, passation consentie',async({page,browser})=>{
  test.setTimeout(190000);

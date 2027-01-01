@@ -650,7 +650,7 @@ window.addEventListener('eco:view-changed',event=>{
 const valueDiscoveryUI=mountValueDiscoveryUI({app,notify:toast,showError:fail});
 const walletUI=mountWalletUI({app,notify:toast,showError:fail,navigate:go});
 const memberEnvelopeUI=mountMemberEnvelopeUI({app,notify:toast,showError:fail});
-const sovereignOfflineUI=mountSovereignOfflineUI({app,getMembers:()=>members,getMeetings:()=>meetings,getRubrics:()=>rubrics,isManager,notify:toast,showError:fail});
+const sovereignOfflineUI=mountSovereignOfflineUI({app,tx,getMembers:()=>members,getMeetings:()=>meetings,getRubrics:()=>rubrics,isManager,notify:toast,showError:fail});
 const opportunityGraphUI=mountOpportunityGraphUI({app,showError:fail});
 window.addEventListener('popstate',event=>{
     const state=event.state?.ecoNav,hash=location.hash.slice(1);
@@ -669,7 +669,7 @@ try{
 window.addEventListener('pagehide',()=>persistNavState(captureNavState()));
 updateBackButton();
 const detailUI = mountDetailUI({ app, navigate: go, getGroups: () => groups, getMembers: () => members, getMeetings: () => meetings, getRubrics: () => rubrics, isManager, fmt, date, showError: fail, beforeOpen:async(type,id)=>!financialWorkUI||await financialWorkUI.visit(type==='meeting'?id:ensureMatrixMeeting(),type==='member'?id:'') });
-const recoveryWorkspace=mountRecoveryWorkspace({app,getGroups:()=>groups,getModules:()=>modules,navigate:go,tx,showError:fail});
+const recoveryWorkspace=mountRecoveryWorkspace({app,draftCount:()=>{ensureFinancialStorageScope();return financialCellDrafts.size},getGroups:()=>groups,getModules:()=>modules,navigate:go,tx,showError:fail});
 const personalCockpitUI = mountPersonalCockpitUI({
   app, getGroups:()=>groups, getMembers:()=>members, getMeetings:()=>meetings,
   navigate:go, fmt, date, showError:fail, isManager, journey, openDetail:(type,id)=>detailUI.open(type,id),
@@ -4692,7 +4692,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-groupes-20261231';
+  const key='eco-system-v15245-groupe-mobile-20261231';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;
