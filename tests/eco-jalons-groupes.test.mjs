@@ -135,3 +135,28 @@ test('Tontine mixte, valorisation par article sans fabriquer un encaissement',()
  assert.equal(v.income,120);assert.equal(a.tontines.get('r').fees,20);
  assert.throws(()=>run([row('KIND_OUT',1,{unit:'',quantity:1})]),/RUBRIC/);
 });
+
+import {deviceCapacity} from '../.build/apps/web/src/device-capacity.js';
+test('Quota et récupération, distinguer les autres groupes et écarter les autres comptes',()=>{
+ const item=(status,g='g',actorId='a',tenantId='t')=>({actorId,tenantId,payload:{groupId:g},status,createdAt:'2026-12-01T18:00:00Z'});
+ const identity={group:'g',actor:'a',tenant:'t'};
+ const items=[item('PENDING'),item('CONFLICT'),item('CONFIRMED'),item('CANCELLED'),item('FAILED','g2'),item('PENDING','g','b'),item('PENDING','g','a','t2')];
+ const x=deviceCapacity({usage:75,quota:100},items,identity,2);
+ assert.deepEqual([x.low,x.available,x.pending,x.blocked,x.outside,x.drafts],[true,25,2,1,1,2]);
+ assert.equal(x.queuedBytes,Buffer.byteLength(items.slice(0,2).map(x=>JSON.stringify(x)).join('\n')));
+ assert.equal(deviceCapacity({},items,identity).available,null);
+ assert.equal(deviceCapacity({quota:1000},items,identity).available,null);
+});
+
+import {createEcoVault,openEcoVault,parseVaultContents} from '../.build/packages/offline-sovereign/src/index.js';
+test('Sauvegarde lisible avec champs optionnels, y compris sur la copie historique',async()=>{
+ const note='Note "texte:undefined," inchangée';
+ const state={note,unfilled:undefined,zero:0,cancelled:false,values:[null,0,undefined,'undefined']};
+ const snapshot={tenantId:'t',groupId:'g',appVersion:'test',exportedAt:'2026-12-31T08:00:00Z',state};
+ const saved=await createEcoVault('Test-de-copie-2026!',snapshot,[],[]);
+ const opened=await openEcoVault('Test-de-copie-2026!',saved);
+ assert.deepEqual(opened.snapshot,snapshot);
+ const legacy='{"snapshot":{"note":'+JSON.stringify(note)+',"optional":undefined,"present":0},"events":[],"relayKeys":[]}';
+ assert.deepEqual(parseVaultContents(legacy).snapshot,{note,optional:undefined,present:0});
+ assert.throws(()=>parseVaultContents('{"snapshot":undefined,"error":bad}'),/INVALID/);
+});

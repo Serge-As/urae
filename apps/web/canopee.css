@@ -1766,3 +1766,16 @@ dialog.eco-flow::backdrop{background:#0327209e}
 .eco-next-meeting>div {flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .eco-next-meeting small {display:block;margin-top:4px;font-size:14px}
 .eco-next-meeting button {min-height:44px;flex:0 1 auto}
+
+/* Group home already presents the next meeting. Keep the cash and date close on phones. */
+@media(max-width:540px){
+  body.eco-canopee .group-home-masthead {padding:16px!important;min-height:0;gap:8px}
+  body.eco-canopee .group-home-heading .group-home-title {font-size:clamp(21px,6vw,26px);line-height:1.15;margin-block:4px}
+  body.eco-canopee #groupHomePanel .group-home-finance {padding-block:12px}
+  body.eco-canopee .group-home-metrics .group-home-cash {padding:12px}
+}
+
+.eco-capacity{border:1px solid #bad6c5;padding:14px;border-radius:14px;overflow-wrap:anywhere}
+.eco-capacity meter{display:block;width:100%;max-width:38rem;height:21px}
+.eco-capacity button,#ecoVaultPanel button{min-height:44px;max-width:100%;white-space:normal}
+#ecoVaultPanel input{width:100%;max-width:100%;min-width:0}

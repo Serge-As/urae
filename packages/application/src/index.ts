@@ -1003,9 +1003,9 @@ export class ConnectedApplication {
     const journal=await this.sovereign.list(this.tenantId,groupId),keys=await this.sovereign.relayKeys(this.tenantId,groupId),snapshot:SovereignSnapshot={tenantId:this.tenantId,groupId,exportedAt:new Date().toISOString(),appVersion:'1.5.2.9-sovereign-offline',state:{actorId:this.actorId,snapshots:selected,outbox:this.outbox.list().filter(x=>String((x.payload as any)?.groupId??'')===groupId)}};
     return createEcoVault(passphrase,snapshot,journal,keys);
   }
-  async inspectEcoVault(passphrase:string,encoded:string):Promise<{tenantId:string;groupId:string;exportedAt:string;events:number;snapshots:number;relayKeys:number}>{
+  async inspectEcoVault(passphrase:string,encoded:string):Promise<{tenantId:string;groupId:string;exportedAt:string;events:number;snapshots:number;relayKeys:number;pending:number}>{
     const opened=await openEcoVault(passphrase,encoded),checked=await this.validateOpenedVault(opened);
-    return{tenantId:opened.snapshot.tenantId,groupId:checked.groupId,exportedAt:opened.snapshot.exportedAt,events:opened.events.length,snapshots:checked.snapshots.length,relayKeys:opened.relayKeys.length};
+    return{tenantId:opened.snapshot.tenantId,groupId:checked.groupId,exportedAt:opened.snapshot.exportedAt,events:opened.events.length,snapshots:checked.snapshots.length,relayKeys:opened.relayKeys.length,pending:checked.outbox.filter(x=>!['CONFIRMED','CANCELLED'].includes(x.status)).length};
   }
   async restoreEcoVault(passphrase:string,encoded:string):Promise<{groupId:string;events:number;snapshots:number;outbox:number}>{
     const opened=await openEcoVault(passphrase,encoded),checked=await this.validateOpenedVault(opened);if(opened.snapshot.tenantId!==this.tenantId)throw Error('VAULT_TENANT_MISMATCH');

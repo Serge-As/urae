@@ -152,9 +152,41 @@ async function vaultKey(passphrase:string,salt:Uint8Array,iterations:number,usag
   const base=await crypto.subtle.importKey('raw',te.encode(passphrase),'PBKDF2',false,['deriveKey']);
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:buffer(salt),iterations},base,{name:'AES-GCM',length:256},false,usage);
 }
+// Journal hashes retain optional properties, even when their value is
+// undefined. Keep that representation separate from the JSON transport.
+function vaultContents(snapshot:SovereignSnapshot,events:SovereignJournalEvent[],relayKeys:RelayKeyRecord[]){
+  const optional='eco:absent:'+crypto.randomUUID();
+  return JSON.stringify({snapshot,events,relayKeys,optional},(_key,value)=>value===undefined?optional:value);
+}
+// Called only for authenticated, integrity-checked payloads. Early exports
+// wrote a literal :undefined for some optional fields. Do not change strings
+// (including names and notes) or evaluate input as JavaScript.
+export function parseVaultContents(text:string){
+  let parsed,legacy:string|undefined;
+  try{parsed=JSON.parse(text);}
+  catch{
+    if(!text.includes(':undefined'))throw Error('VAULT_PAYLOAD_INVALID');
+    legacy='eco:absent:'+crypto.randomUUID();
+    const json=text.replace(/"(?:\\.|[^"\\])*"|:undefined(?=[,}])/g,token=>token===':undefined'?':'+JSON.stringify(legacy):token);
+    try{parsed=JSON.parse(json);}catch{throw Error('VAULT_PAYLOAD_INVALID');}
+  }
+  const marker=legacy??parsed?.optional;
+  if(typeof marker==='string'&&/^eco:absent:[a-f0-9-]{36}$/.test(marker)){
+    const queue=[parsed.snapshot,parsed.events,parsed.relayKeys];
+    while(queue.length){
+      const node=queue.pop();
+      if(!node||typeof node!=='object')continue;
+      for(const key of Object.keys(node)){
+        if(node[key]===marker)node[key]=undefined;
+        else if(node[key]&&typeof node[key]==='object')queue.push(node[key]);
+      }
+    }
+  }
+  return parsed;
+}
 export async function createEcoVault(passphrase:string,snapshot:SovereignSnapshot,events:SovereignJournalEvent[],relayKeys:RelayKeyRecord[]=[]):Promise<string>{
   const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),iterations=180000,key=await vaultKey(passphrase,salt,iterations,['encrypt']);
-  const payload=stable({snapshot,events,relayKeys}),cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:buffer(iv)},key,te.encode(payload)));
+  const payload=vaultContents(snapshot,events,relayKeys),cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:buffer(iv)},key,te.encode(payload)));
   const envelope:EcoVaultEnvelope={protocol:'ECOVAULT1',salt:b64u(salt),iv:b64u(iv),iterations,ciphertext:b64u(cipher),fingerprint:await digest(payload)};
   return 'ECOVAULT1.'+b64u(te.encode(JSON.stringify(envelope)));
 }
@@ -166,7 +198,7 @@ export async function openEcoVault(passphrase:string,encoded:string):Promise<{sn
   const key=await vaultKey(passphrase,salt,envelope.iterations,['decrypt']);
   let plain:ArrayBuffer;try{plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:buffer(iv)},key,buffer(unb64u(envelope.ciphertext)));}catch{throw Error('VAULT_DECRYPT_FAILED');}
   const payload=td.decode(plain);if(payload.length>35_000_000)throw Error('VAULT_TOO_LARGE');if(await digest(payload)!==envelope.fingerprint)throw Error('VAULT_INTEGRITY_FAILED');
-  let parsed:any;try{parsed=JSON.parse(payload);}catch{throw Error('VAULT_PAYLOAD_INVALID');}
+  const parsed=parseVaultContents(payload);
   if(!parsed?.snapshot?.tenantId||!parsed?.snapshot?.groupId||!parsed?.snapshot?.state||!Array.isArray(parsed?.events??[])||!Array.isArray(parsed?.relayKeys??[]))throw Error('VAULT_PAYLOAD_INVALID');
   return{snapshot:parsed.snapshot,events:parsed.events??[],relayKeys:parsed.relayKeys??[]};
 }

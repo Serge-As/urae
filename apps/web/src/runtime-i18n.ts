@@ -3,6 +3,7 @@ import {messages} from './i18n.js';
 export type RuntimeLocale = 'fr'|'en';
 
 const EXTRA_FR_EN: Record<string,string> = {
+  "Opérations à synchroniser":"Changes to synchronize",
   "Gérez votre accès, la langue et les données conservées sur cet appareil.":"Manage access, language and data stored on this device.",
   "Mon appareil et mon compte":"My device and account",
   "Transférez les saisies sans Internet. Le gestionnaire contrôle les écarts avant validation. L’auteur de chaque saisie reste identifié.":"Transfer entries without internet. The manager reviews differences before confirming. Each entry retains its author.",

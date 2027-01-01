@@ -34,3 +34,7 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 
 
 31 décembre · Rejouer la création de douze parts sur dix séances puis la reprise sur registre avec deux comptes synthétiques. Vérifier une préparation hors réseau, les propositions, leur examen et le mandat accepté avec solde initial inchangé. La synchronisation des décisions de droits et l’envoi volontaire demandent le réseau. Les simulations et rappels conservés sur cet appareil restent séparés par compte, groupe et rôle. Contrôler le cache groupes-20261231, la version publique et la navigation mobile. Aucun paiement réel ni validation terrain.
+
+31 décembre · Vérifier la position de la caisse avec canopee-reperes-20261026.spec.mjs, puis les cas de deux comptes et de sauvegarde hors ligne dans eco-jalons-groupes.spec.mjs. Ne jamais présenter le quota comme un espace disque garanti, une sauvegarde comme une confirmation ou la qualification comme une recette terrain.
+
+Cas à préserver dans Eco Vault. Exporter une Tontine Rotative avec champs facultatifs, relire le fichier de test hors connexion avec le lecteur officiel et le contrôle seul, puis comparer la caisse et le journal. Vérifier aussi les anciens champs absents et les textes libres.
