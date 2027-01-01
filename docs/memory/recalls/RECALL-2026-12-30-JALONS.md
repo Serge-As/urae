@@ -38,3 +38,6 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 31 décembre · Vérifier la position de la caisse avec canopee-reperes-20261026.spec.mjs, puis les cas de deux comptes et de sauvegarde hors ligne dans eco-jalons-groupes.spec.mjs. Ne jamais présenter le quota comme un espace disque garanti, une sauvegarde comme une confirmation ou la qualification comme une recette terrain.
 
 Cas à préserver dans Eco Vault. Exporter une Tontine Rotative avec champs facultatifs, relire le fichier de test hors connexion avec le lecteur officiel et le contrôle seul, puis comparer la caisse et le journal. Vérifier aussi les anciens champs absents et les textes libres.
+
+## 1er janvier · Règlement et feuille individuelle
+L’exigibilité du solde relève du règlement intérieur. Exemples de contrôle aux mois 3, 6 et 9. Le premier mois est celui de la date d’effet. Ne pas assimiler nombre de réunions et nombre de mois. Aucune dette ni saisie automatique à une date donnée. Préserver les deux feuilles et les pouvoirs de validation. Si une ligne est interrompue, relire le récapitulatif et reprendre les lignes restantes. Ne jamais rejouer la fiche entière. Les essais utilisent uniquement des données fictives. Revoir les parcours de groupe, d’enveloppe et de navigation avant chaque livraison.

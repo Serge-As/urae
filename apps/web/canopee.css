@@ -1779,3 +1779,13 @@ dialog.eco-flow::backdrop{background:#0327209e}
 .eco-capacity meter{display:block;width:100%;max-width:38rem;height:21px}
 .eco-capacity button,#ecoVaultPanel button{min-height:44px;max-width:100%;white-space:normal}
 #ecoVaultPanel input{width:100%;max-width:100%;min-width:0}
+
+body.eco-canopee #individualNav:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#edf6f1;border:1px solid #c7e2d2;color:#154e3e;border-radius:14px;padding:10px;margin:10px 0}
+body.eco-canopee #individualPosition{white-space:nowrap;font-variant-numeric:tabular-nums}
+body.eco-canopee #individualFind{flex:1 1 185px;min-width:0}
+body.eco-canopee #individualMatches:not(:empty){display:flex;flex-wrap:wrap;gap:6px;width:100%;font-size:.88rem}
+body.eco-canopee #individualMatches button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+body.eco-canopee #individualSheetsMode .sheet-toolbar label,body.eco-canopee #individualSheetMember{min-width:0;max-width:100%}
+body.eco-canopee .eco-financial-reason p{white-space:pre-line;overflow-wrap:anywhere;line-height:1.5}
+body.eco-canopee .eco-financial-reason{max-height:88vh;overflow:auto}
+body.eco-canopee .eco-financial-reason .actions{position:sticky;bottom:0;background:inherit}

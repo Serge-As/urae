@@ -20,6 +20,11 @@ export function planLine(row){
     cap=Math.min(cap,p.remainingDue,Math.max(0,p.maximumWithoutAdvance-current));due=cap;
     priority=p.arrearsBefore>current?0:2;reason=priority===0?'arrears':'turn';
   }else if(row.kind!=='CONTRIBUTION')return block('excluded');
+  if(row.kind==='CONTRIBUTION'&&row.advice){
+    const a=row.advice,review=a.state==='REVIEW'||!money(a.amount);
+    return {...row,reason:review?'exception':a.state==='FINAL'?'deadline':'minimum',limit:cap,priority:review?4:2+a.priority/1000,
+      wanted:review?0:Math.min(a.amount,cap),habit:0};
+  }
   if(!cap)return block('covered');
   // A missed meeting counts as zero. A single prior entry never sets a habit.
   const previous=history.slice(-3);
@@ -87,7 +92,13 @@ export function openEnvelope({name,meeting,focus,proposal,tx:t,fmt,load,isCurren
       info.append(el('p',t('Autres impayés ','Other arrears ')+(other==null?t('à vérifier','to verify'):fmt(other))+' · '+t('Prochain intérêt estimé, hors dette ','Estimated next interest, excluded ')+(next==null?'—':fmt(next))));
     }else info.append(el('p',t('Dette à vérifier. Les données manquantes ne valent pas zéro.','Debt unavailable. Missing records do not count as zero.')));
     const lines=rows.map(planLine);
+    for(const row of lines.filter(r=>r.advice)){
+      const a=row.advice;
+      info.append(el('p',row.name+' · '+a.reference+' · '+(a.state==='REVIEW'?t('Vérification nécessaire, aucune proposition automatique','Review required, no automatic suggestion'):
+       t('Suggestion du règlement ','Rules suggest ')+fmt(a.amount)+(a.balance!=null?t(' · Reste sur objectif ',' · Remaining to target ')+fmt(a.balance):''))));
+    }
     const reasons={
+      exception:t('Exception ou historique à vérifier','Review exception or history'),deadline:t('Solde à l’échéance','Balance at deadline'),minimum:t('Minimum restant','Remaining minimum'),
       manual:t('À votre choix','Your choice'),review:t('Saisie à vérifier','Entry under review'),covered:t('Déjà couvert','Already covered'),
       unknown:t('Position à vérifier','Position unavailable'),loan:t('Remboursement possible','Repayment available'),excluded:t('Hors participation','Not enrolled'),
       turn:t('Reste à cotiser','Contribution due'),arrears:t('Cotisation et arriérés','Contribution and arrears'),habit:t('Selon les dernières séances','Recent pattern')
@@ -105,7 +116,7 @@ export function openEnvelope({name,meeting,focus,proposal,tx:t,fmt,load,isCurren
       over:t('La répartition dépasse le montant remis.','Allocated amount exceeds cash received.')};
     const fields=lines.map(row=>{
       const line=el('label',null,'eco-envelope-line'),desc=el('span'),preview=el('small');
-      desc.append(el('b',row.name),el('small',reasons[row.reason]+(!row.blocked&&row.priority<3?' · '+fmt(row.limit):row.habit?' · +'+fmt(row.habit):'')),preview);
+      desc.append(el('b',row.name),el('small',reasons[row.reason]+(row.advice?' · '+row.advice.reference+(row.advice.state==='REVIEW'?'':' · '+fmt(row.wanted)):!row.blocked&&row.priority<3?' · '+fmt(row.limit):row.habit?' · +'+fmt(row.habit):'')),preview);
       const input=el('input');input.inputMode='numeric';input.autocomplete='off';input.value='0';input.disabled=Boolean(row.blocked);input.setAttribute('aria-label',t('Ajouter à ','Add to ')+row.name);
       line.append(desc,input);table.append(line);return {input,preview};
     });

@@ -3,6 +3,7 @@ import {validateLaunchRubrics,simulateRubricPlan} from './launch-config.js';
 import {makeId, hasManagerRole} from '../../contracts/src/index.js';
 import type { PlatformRepository } from '../../repositories/src/index.js';
 import { PlatformKernel } from '../../platform-kernel/src/index.js';
+import {collectionHistory,validateCollectionWindow} from './collection-window.js';
 import {projectTontineContribution} from './contribution-position.js';
 
 const now=()=>new Date().toISOString();
@@ -94,7 +95,7 @@ export class RubricKnowledgeService {
     if(current.activityPlan&&plan.key!==current.activityPlan.key)throw Error('INVALID_RUBRIC_KEY');
     simulateRubricPlan(plan);
     const updated:RubricDefinition={...current,name:plan.name,activityPlan:plan,version:current.version+1,updatedAt:now()};
-    await this.repo.saveRubricDefinition(updated);
+    await this.repo.saveRubricDefinition(updated,current.version);
     await this.repo.saveAudit(this.kernel.audit.append({tenantId,actorId:this.kernel.context.get().actorId,action:'RUBRIC_ACTIVITY_CONFIGURATION_UPDATED',targetType:'rubric',targetId:rubricId,before:current,after:updated,requestId:this.kernel.context.get().requestId}));
     return updated;
   }
@@ -103,6 +104,20 @@ export class RubricKnowledgeService {
     await requireManager(this.repo,this.kernel,input.tenantId,input.groupId);
     const current=await this.repo.getRubricDefinition(input.tenantId,input.groupId,input.rubricId); if(!current) throw new Error('RUBRIC_NOT_FOUND');
     const model=structuredClone(input.model);
+    const prior=collectionHistory(current.operatingModel),history=collectionHistory(model);
+    if(model.custom&&Object.hasOwn(model.custom,'collectionWindows')){
+      if(!['DRAFT','ACTIVE'].includes(current.status)||history.length>240||!history.length)throw Error('INVALID_COLLECTION_WINDOW');
+      const item=validateCollectionWindow(history.at(-1)!);
+      if(history.length===prior.length&&prior.at(-1)?.id===item.id&&JSON.stringify(history)===JSON.stringify(prior)){
+        const comparable=(m:typeof model)=>JSON.stringify({...m,confirmedAt:undefined,confirmedBy:undefined});
+        if(current.operatingModel&&comparable(model)===comparable(current.operatingModel))return current;
+      }else{
+        if(item.revision!==current.version||history.length!==prior.length+1||prior.some(x=>x.id===item.id)||
+          JSON.stringify(history.slice(0,-1))!==JSON.stringify(prior)||item.start<(prior.at(-1)?.start??''))throw Error('STALE_RUBRIC_VERSION');
+        if(current.facets.medium!=='CASH'||current.facets.direction==='OUTFLOW'||['LOAN','REPAYMENT','TONTINE'].includes(current.activityPlan?.kind??''))throw Error('INVALID_COLLECTION_WINDOW');
+      }
+    }else if(prior.length)model.custom={...model.custom,collectionWindows:prior};
+
     if(!['UNKNOWN','ALIGNED','DIFFERS','MIXED'].includes(model.ruleRealityStatus)) throw new Error('INVALID_RULE_REALITY_STATUS');
     if(!['OPEN','FIXED_TOTAL','PER_MEMBER_FIXED','CUSTOM'].includes(model.targetMode)) throw new Error('INVALID_RUBRIC_TARGET_MODE');
     if(!['LEAVE_SHORT','SOLIDARITY_COVERAGE','CONDITIONAL_SOLIDARITY','CUSTOM'].includes(model.shortfallHandling)) throw new Error('INVALID_SHORTFALL_HANDLING');
@@ -110,7 +125,7 @@ export class RubricKnowledgeService {
     const values=[model.targetAmount,model.perMemberAmount].filter(Boolean) as Array<{currency:string;amount:number}>;
     for(const money of values){if(!Number.isFinite(money.amount)||money.amount<0||(money.currency==='XAF'&&!Number.isInteger(money.amount)))throw new Error('INVALID_RUBRIC_MONEY');}
     const updated:RubricDefinition={...current,operatingModel:{...model,confirmedAt:now(),confirmedBy:this.kernel.context.get().actorId},version:current.version+1,updatedAt:now()};
-    await this.repo.saveRubricDefinition(updated);
+    await this.repo.saveRubricDefinition(updated,current.version);
     const audit=this.kernel.audit.append({tenantId:input.tenantId,actorId:this.kernel.context.get().actorId,action:'RUBRIC_OPERATING_MODEL_UPDATED',targetType:'rubric',targetId:current.id,before:current.operatingModel,after:updated.operatingModel,requestId:this.kernel.context.get().requestId}); await this.repo.saveAudit(audit);
     return structuredClone(updated);
   }
@@ -151,7 +166,7 @@ export class RubricKnowledgeService {
     }
     if(policies.lifecycle?.visibility==='FIRST_N_SESSIONS'&&(!Number.isInteger(policies.lifecycle.activeFirstSessions)||Number(policies.lifecycle.activeFirstSessions)<=0))throw new Error('INVALID_RUBRIC_LIFECYCLE');
     const updated:RubricDefinition={...current,policies,version:current.version+1,updatedAt:now()};
-    await this.repo.saveRubricDefinition(updated);
+    await this.repo.saveRubricDefinition(updated,current.version);
     await this.repo.saveAudit(this.kernel.audit.append({tenantId:input.tenantId,actorId:this.kernel.context.get().actorId,action:'RUBRIC_POLICIES_UPDATED',targetType:'rubric',targetId:current.id,before:current.policies,after:policies,requestId:this.kernel.context.get().requestId}));
     return structuredClone(updated);
   }
