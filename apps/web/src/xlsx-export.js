@@ -31,3 +31,6 @@ export function sheetsForPrint(kind,d){
  return [{name:'État Eco',rows},ref];
 }
 export function downloadXlsx(kind,data){const blob=new Blob([buildXlsx(sheetsForPrint(kind,data))],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Eco-'+kind+'-'+(data.lot??'projection')+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+
+// Shared, uncompressed Open XML package writer for local exports.
+export {zip as officeArchive,xml as officeText};

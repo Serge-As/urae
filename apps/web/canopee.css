@@ -1942,3 +1942,14 @@ body.eco-cockpit-shell.eco-canopee .matrix-cell-entry[data-awaiting-comparison] 
 body.eco-cockpit-shell.eco-canopee .cell-status-rail .eco-cell-compare{flex:0 0 auto;font-size:11px;background:#fff3e1;color:#793615;border:1px solid #d5976a;border-radius:6px;font-weight:750;min-height:22px;height:22px;padding:0 5px;line-height:1}
 body.eco-cockpit-shell.eco-canopee [data-awaiting-comparison] .cell-review-trigger{color:transparent;font-size:0;flex:0 0 24px}
 body.eco-cockpit-shell.eco-canopee [data-awaiting-comparison] .cell-review-trigger::before{content:"ⓘ";font-size:13px;color:#8d332d}
+
+/* Meeting register: quiet, local, manager-only navigation. */
+.eco-passages {margin:6px 0;background:var(--panel,#fff);border:1px solid #b5d7c8;border-radius:12px;color:#173f32;min-width:0}
+.eco-passages>summary {padding:11px 13px;min-height:44px;cursor:pointer;line-height:1.5;font-weight:700;background:#eaf6ee;border-radius:11px;color:#154632}
+.eco-passages>p {margin:10px 13px;font-size:.94em;line-height:1.45;color:inherit}
+.eco-passage-rows,.eco-passage-actions {display:grid;gap:8px;margin:10px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
+.eco-passage-rows {max-height:36vh;overflow-y:auto;align-items:stretch;padding:3px}
+.eco-passages :is(input,button) {width:100%;min-width:0;min-height:44px;white-space:normal;height:auto;overflow-wrap:anywhere}
+.eco-passage-rows button {display:block;text-align:start;padding:9px 12px;font-weight:700;line-height:1.28}
+.eco-passage-rows small {display:block;margin-top:4px;font-size:.88em;font-weight:500}
+.eco-passages :focus-visible {outline:3px solid #148157;outline-offset:1px}

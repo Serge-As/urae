@@ -1,3 +1,4 @@
+import {scenarioDocument,downloadScenario,printScenario} from './scenario-documents.js';
 import {projectScenario,contributionPlan,calendarFile,planTypes} from './scenario-engine.js';
 
 export function openScenario(ctx,{tools,fmt,el,franc,resume}){
@@ -17,7 +18,7 @@ export function openScenario(ctx,{tools,fmt,el,franc,resume}){
  body.append(groupLabel,banner,head,tabs,summary,view,bottom);
  const member=field(head,t('Membre','Member'),'who',active.map(m=>[m.id,(m.memberNumber?'N° '+m.memberNumber+' · ':'')+m.displayName]),me?.id);
  if(!manage)member.disabled=true;
- const meeting=field(head,moment,'meeting',[[ '',t('Prévision libre','Free projection')],...meetings.map(m=>[m.id,m.title+' · '+new Date(m.scheduledAt??m.openedAt).toLocaleDateString()])],meetings.find(m=>m.id===ctx.currentMeeting())?.id??meetings[0]?.id);
+ const meeting=field(head,moment,'meeting',[[ '',t('Prévision libre','Free projection')],...meetings.map(m=>[m.id,m.title+' · '+new Date(m.scheduledAt??m.openedAt).toLocaleDateString(t('fr-FR','en-GB'))])],meetings.find(m=>m.id===ctx.currentMeeting())?.id??meetings[0]?.id);
  const kinds={CONTRIBUTION:t('Cotisation','Contribution'),SAVINGS:t('Dépôt d’épargne','Savings deposit'),WITHDRAW:t('Retrait d’épargne','Savings withdrawal'),
    LOAN:t('Prêt décaissé','Loan issued'),ACCRUE:t('Intérêts sur le capital restant','Interest on outstanding principal'),REPAYMENT:t('Remboursement de prêt','Loan repayment'),
    DEBT:t('Dette à payer','Other debt'),FINE:t('Amende due','Fine due'),SETTLE:t('Règlement de dette ou d’amende','Pay debt or fine'),
@@ -152,11 +153,52 @@ export function openScenario(ctx,{tools,fmt,el,franc,resume}){
    if(!/^\d+(?:\.\d{1,2})?$/.test(raw))throw Error('NUMBER');
    return franc(Math.round(Number(raw)*100),0,10000);
  }
+ function documentButtons(host,out,proposal=null){
+   const id=member.value,who=person(id),seq=pass,when=meeting.value;
+   if(!who)return;
+   const personal=out.events.filter(e=>e.member===id&&!e.reason&&!['EXPENSE','OTHER_IN'].includes(data.rows[e.i]?.kind));
+   if(!proposal&&!personal.length)return;
+   const box=el('details',null,'flow-box scenario-export'),actions=el('div',null,'flow-actions');
+   box.append(el('summary',proposal?t('Exporter ma proposition','Export payment plan'):t('Exporter la simulation individuelle','Export individual projection')));
+   box.append(el('p',name(id)+' · '+(proposal?t('Le document contient seulement les rubriques proposées pour ce passage.','The document contains just the categories proposed for this meeting.'):t('Le document inclut les dettes et l’épargne de cette personne. Gardez-le privé. Les lignes écartées et les mouvements collectifs sont exclus.','The document includes this person’s debts and savings. Keep it private. Excluded items and group transactions are omitted.'))));
+   const build=()=>{
+     const now=ctx.members().find(m=>m.id===id&&m.groupId===g.id&&m.status==='active');
+     if(!safe()||seq!==pass||id!==member.value||when!==meeting.value||app.currentActor()!==actor||!now||
+         (!manage&&now.userId!==actor)||(when&&!ctx.meetings().some(m=>m.id===when&&m.groupId===g.id&&m.status!=='cancelled')))throw Error('MEMBER');
+     const p=out.positions.get(id);
+     const amount=n=>Number(n).toLocaleString(t('fr-FR','en-GB'))+' F CFA';
+     const heading=proposal?t('Proposition de versement','Payment plan'):t('Simulation individuelle','Individual projection');
+     const totals=proposal?[t('Total proposé','Proposed total')+' · '+amount(proposal.total)]:
+       [[t('À verser','To pay'),p.paid],[t('À recevoir','To receive'),p.received],[t('Épargne finale','Closing savings'),p.savings],
+        [t('Capital à rembourser','Outstanding principal'),p.principal],[t('Intérêts dus','Interest due'),p.interest],
+        [t('Autres dettes','Other debts'),p.debt],[t('Dettes finales','Final debts'),p.remaining]].map(([k,v])=>k+' · '+amount(v));
+     const rows=proposal?proposal.entries.map(x=>[rubric(x.rubricId)?.name??rubricWord,amount(x.amount)]):personal.map(e=>{
+       const r=data.rows[e.i],category=r.rubric?(rubric(r.rubric)?.name??rubricWord):'';
+       const description=kinds[r.kind]+(category&&category!==kinds[r.kind]?' · '+category:'');
+       const value=r.kind==='ACCRUE'?r.rate/100+' %':r.unit?r.quantity+' '+r.unit+' × '+amount(r.amount):amount(r.amount);
+       return [String(r.period),description,value];
+     });
+     let notice=t('Prévision privée. Aucun paiement enregistré. Ce document ne vaut pas reçu.','Private forecast. No payment has been recorded. This document is not a receipt.');
+     if(!proposal){
+       notice+=t(' Seules les opérations individuelles retenues et calculées figurent ici.',' Only selected, calculated personal entries are included.');
+       if(out.alerts.some(a=>a.i!=null&&data.rows[a.i].member===id))notice+=t(' Des alertes restent à vérifier dans Eco.',' Review outstanding warnings in Eco.');
+     }
+     return scenarioDocument({title:heading,notice,group:g.name,who:now.displayName,meeting:meeting.selectedOptions[0]?.textContent||moment,
+       rows,columns:proposal?[rubricWord,t('Montant prévu','Planned amount')]:[moment,t('Opération','Operation'),t('Montant ou taux','Amount or rate')],
+       totals,stamp:new Date().toLocaleString(t('fr-FR','en-GB'))});
+   };
+   actions.append(btn(t('Télécharger Word','Download Word'),()=>downloadScenario(build())),
+     btn(t('Aperçu PDF et impression','PDF preview and print'),()=>{
+       if(!printScenario(build(),t))message(t('Autorisez l’ouverture de l’aperçu ou téléchargez le document Word.','Allow the preview window or download the Word document.'));
+     }));
+   box.append(actions);host.append(box);
+ }
  function compare(out){
    if(!data.rows.length){view.append(el('p',t('Ajoutez un mouvement dans Préparer.','Add an operation under Plan.')));return}
    const buttons=el('div',null,'flow-actions');
    for(const include of [true,false])buttons.append(btn(include?t('Tout retenir','Include all'):t('Tout écarter','Exclude all'),()=>apply({rows:data.rows.map(r=>({...r,include}))})));
    view.append(buttons);
+   documentButtons(view,out);
    const events=new Map(out.events.map(e=>[e.i,e]));
    for(const [i,r] of data.rows.entries()){
      const event=events.get(i),box=panel(),check=field(box,'#'+(i+1)+' · '+moment+' '+r.period+' · '+name(r.member)+' · '+kinds[r.kind]+(r.rubric?' / '+(rubric(r.rubric)?.name||'—'):'')+' · '+(r.kind==='ACCRUE'?r.rate/100+' %':r.unit?r.quantity+' '+r.unit+' × '+fmt(r.amount):fmt(r.amount)),'keep'+i,'checkbox',r.include);
@@ -210,6 +252,7 @@ export function openScenario(ctx,{tools,fmt,el,franc,resume}){
      if(!m||!safe()||pass!==seq||!person(who))return;
      ctx.prepare(person(who),m.id,{...p,claim});leave();
    };
+   if(eligible)documentButtons(plan,out,proposal);
    if(manage&&m&&eligible)plan.append(btn(t('Vérifier dans Répartir','Review in Allocate'),()=>use(id,proposal),true));
    if(!eligible&&proposal.total)plan.append(el('p',t('Vérifiez les alertes et les rubriques en espèces avant toute transmission.','Check alerts and cash categories before sharing.')));
    if(id===me?.id){

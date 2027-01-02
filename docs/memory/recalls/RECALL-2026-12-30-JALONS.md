@@ -51,3 +51,7 @@ Le test commercial doit créer des échéances valides par rapport au jour de so
 Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.
 
 2 janvier. Le report d’un choix bloquait toutes les saisies indépendantes. Conserver les verrous par cellule, la preuve locale, le contrôle de version avant remplacement et les actions de publication visibles dans la feuille active. Rejouer eco-guided-sync et eco-jalons-publication, y compris une nouvelle correction pendant le choix.
+
+2 janvier. Un clic sur Fiche depuis Séances changeait une vue masquée. Conserver la séance et le membre en ouvrant la vue cible. Le rappel individuel se fonde sur les rentrées visibles, sans qualification de retard. Les choix de rappel portent sur le gestionnaire, le groupe et la séance. Les documents privés sont séparés du formulaire de transmission. Cas de contrôle dans eco-passages, eco-jalons-groupes et eco-jalons-publication.
+Eco Vault. WebKit hors réseau peut renvoyer NotReadableError avant tout contrôle de phrase secrète. Conserver la vérification hors connexion du texte chiffré et la relecture du fichier. Les essais de contrôle laissent le journal inchangé.
+L’interface historique du coffre ne fournit pas toujours la méthode de lecture du périmètre. Maintenir son contrat sans changer les contrôles du service. Vérifier aussi les versions de cache dans main.js et dans le Worker avant la livraison.
