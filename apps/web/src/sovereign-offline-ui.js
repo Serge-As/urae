@@ -346,8 +346,8 @@ export function mountSovereignOfflineUI({app,tx=(fr,en)=>document.documentElemen
   vaultFile.onchange=resetSource;
   const inspectCopy=async restore=>{
     if(inspectOnly.disabled||vaultRestore.disabled)return;
-    const file=vaultFile.files?.[0],current=who(),tenant=app.currentTenant(),revision=readRevision,fromText=!rescue.hidden;
-    const same=()=>revision===readRevision&&current===who()&&tenant===app.currentTenant()&&file===vaultFile.files?.[0];
+    const file=vaultFile.files?.[0],current=who(),tenant=app.currentTenant?.(),revision=readRevision,fromText=!rescue.hidden;
+    const same=()=>revision===readRevision&&current===who()&&tenant===app.currentTenant?.()&&file===vaultFile.files?.[0];
     if(!fromText&&!file){vaultStatus.textContent=tx('Sélectionnez une copie Eco Vault.','Choose an Eco Vault copy.');return}
     if(fromText&&!sealed.value.trim().startsWith('ECOVAULT1.')){vaultStatus.textContent=tx('Le texte doit commencer par ECOVAULT1. Aucune restauration effectuée.','The text must start with ECOVAULT1. No restore performed.');return}
     inspectOnly.disabled=vaultRestore.disabled=true;
@@ -371,19 +371,19 @@ export function mountSovereignOfflineUI({app,tx=(fr,en)=>document.documentElemen
           (info.pending??0)+tx(' en attente. Aucune restauration effectuée.',' pending. No restore performed.');
         return;
       }
-      if(fromText&&(other||!window.confirm(tx('Restaurer cette copie chiffrée pour le groupe actif ?','Restore this encrypted copy for the current group?')))){
+      if(fromText&&(!tenant||other||!window.confirm(tx('Restaurer cette copie chiffrée pour le groupe actif ?','Restore this encrypted copy for the current group?')))){
         vaultStatus.textContent=tx('Aucune restauration effectuée.','No restore performed.');return;
       }
       if(!same())return;
       restoring=true;
       vaultStatus.textContent=tx('Copie vérifiée. Restauration en cours…','Backup verified. Restoring…');
       const done=await app.restoreEcoVault(pass.value,encoded);
-      if(current!==who()||tenant!==app.currentTenant())return;
+      if(current!==who()||tenant!==app.currentTenant?.())return;
       resetSource();pass.value='';
       vaultStatus.textContent=tx('Restauration terminée','Restore complete')+' · '+done.events+tx(' événements · ',' events · ')+done.outbox+tx(' opérations de synchronisation.',' sync operations.');
       notify(tx('Eco Vault restauré et contrôlé.','Eco Vault restored and checked.'));await refresh();
     }catch(e){
-      if(restoring){if(current===who()&&tenant===app.currentTenant())showError(e);return}
+      if(restoring){if(current===who()&&tenant===app.currentTenant?.())showError(e);return}
       if(same())vaultStatus.textContent=tx('Vérifiez le fichier et sa phrase secrète. Aucune restauration effectuée.','Check the file and passphrase. No restore performed.');
     }finally{inspectOnly.disabled=vaultRestore.disabled=false}
   };
