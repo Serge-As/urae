@@ -100,3 +100,4 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 ## 32 · 2 janvier 2027
 
 - [x] Essai complémentaire en Tontine Rotative. Passage du mode immédiat à la synthèse, publication par un gestionnaire et maintien de la réserve. Le test commercial utilise une échéance future glissante pour ses deux devis et son achat groupé.
+- [x] Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.

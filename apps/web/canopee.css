@@ -1805,10 +1805,31 @@ body.eco-canopee .eco-financial-reason .actions{position:sticky;bottom:0;backgro
 #ecoSalesBody .item{min-width:0;overflow-wrap:anywhere;background:white;padding:.8rem;border:1px solid #d3e5db;margin-block:.5rem}
 @media(max-width:670px){.promo-site{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.promo-catalog{grid-template-columns:1fr}.promo-site button{justify-self:end}}
 
-.eco-work-publication{display:flex;align-items:center;flex:1 1 100%;flex-wrap:wrap;gap:.5rem;padding:.6rem;border-radius:.8rem;background:color-mix(in srgb,currentColor 5%,transparent);min-width:0}
-.eco-work-publication span{font-size:.9rem;font-weight:650}
-.eco-work-publication select,.eco-work-dialog select[name=memberDistribution]{min-width:0;max-width:100%;flex:1 1 12rem;min-height:44px;border:1px solid #8aaba3;border-radius:.55rem;padding:.45rem}
+body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication{
+  display:flex;align-items:center;flex:1 1 100%;flex-wrap:wrap;gap:.6rem;
+  padding:.75rem;border:1px solid var(--line,#cedbd3);border-radius:.9rem;
+  background:var(--surface,#fff);min-width:0
+}
+.eco-work-publication span{font-size:.92rem;font-weight:700;overflow-wrap:anywhere}
+.eco-work-publication select,.eco-work-dialog select[name=memberDistribution]{min-width:0;max-width:100%;flex:1 1 12rem;min-height:46px;border:1px solid #8aaba3;border-radius:.55rem;padding:.45rem}
 .eco-work-dialog select[name=memberDistribution]{display:block;width:100%;margin:.4rem 0}
-.eco-publish-list{max-height:28vh;overflow:auto;padding-inline-start:1.25rem;overflow-wrap:anywhere}
+body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button,body .eco-publication-dialog .eco-work-actions button{
+  min-height:48px;height:auto;line-height:1.25;padding:.6rem .75rem;font-weight:700;
+  font-size:.9rem;border-radius:.65rem;white-space:normal;min-width:0
+}
+body .eco-publication-dialog{width:min(480px,calc(100vw - 28px));padding:clamp(16px,4vw,26px)}
+.eco-publication-dialog h2{margin-bottom:.35rem;font-size:1.35rem}
+.eco-publication-session{margin:0 0 .9rem;font-weight:600}
+.eco-publish-list{max-height:28vh;overflow:auto;list-style:none;margin:.5rem 0;padding:0;border-radius:.7rem;background:#eef6ef;color:#164f3f}
+.eco-publish-list li,.eco-publication-value{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;flex-wrap:wrap;padding:.65rem .8rem;overflow-wrap:anywhere}
+.eco-publish-list li+li,.eco-publication-value{border-top:1px solid var(--line,#cedbd3)}
+.eco-publish-list li span{font-size:.86rem}
+.eco-publication-value strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+.eco-publication-note{font-size:.9rem;line-height:1.4;margin:.9rem 0 0}
 .eco-publish-progress{font-weight:bold}
-@media(max-width:620px){.eco-work-publication select,.eco-work-publication span{flex-basis:100%}.eco-work-publication button{flex:1 1 8rem;white-space:normal;min-height:44px}}
+@media(max-width:680px){
+  .eco-work-publication select,.eco-work-publication span{flex-basis:100%}
+  body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button{flex:1 1 8rem;align-self:stretch}
+  .eco-publication-dialog .eco-work-actions{gap:.5rem;margin-top:1rem}
+}
+@media(max-width:365px){body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button{flex-basis:100%}}

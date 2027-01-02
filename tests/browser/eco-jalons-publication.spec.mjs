@@ -57,7 +57,12 @@ test('Publication volontaire par un seul gestionnaire, individuelle puis collect
    expect(await events(target)).toEqual([]);
    await expect(call(target,'publish',{all:true})).rejects.toThrow(/FORBIDDEN_SCOPE/);
    await expect(call(other,'pending')).rejects.toThrow(/FORBIDDEN_SCOPE/);
+   await second.setViewportSize({width:390,height:844});
    await bar.locator('select').selectOption(membershipId);
+   const touch=await bar.evaluate(e=>Array.from(e.querySelectorAll('select,button')).map(x=>{
+     const r=x.getBoundingClientRect();return r.x>=-0.5&&r.right<=390.5&&r.height>=44;
+   }));
+   expect(touch).toEqual([true,true,true]);
    await bar.getByRole('button',{name:'Publier pour ce membre'}).click();
    await expect(dialog).toContainText('Participant 1');
    await expect(dialog).not.toContainText('Participant 2');

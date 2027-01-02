@@ -48,3 +48,5 @@ Une validation alimente le journal et les feuilles des gestionnaires. La synthè
 Les lots numériques consomment le stock par site lors des réservations. Le vendeur accorde la remise sur le prix initial. Cinq points reviennent à Eco sur les livraisons. Préserver les bons, les mouvements et les files de synchronisation. Aucun encaissement réel activé. Au retour de version, ne pas réactiver une ancienne alarme de diffusion tant que des synthèses privées restent en attente.
 
 Les trois échéances du scénario market-orders-lot10 étaient fixées au 1er janvier 2027 à midi. Après cette date le refus métier était correct. L’essai saisit maintenant midi dans sept jours. Aucun changement des règles de devis, d’achat groupé ni des assertions de livraison.
+
+Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.
