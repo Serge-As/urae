@@ -847,6 +847,22 @@ const renderInbox = async highlightedId => {
         }
     }
 };
+const boardRoleChoices=()=>[
+      ['manager',tx('Gestionnaire','Manager')],
+      ['president',tx('Président','President')],
+      ['vice_president',tx('Vice-président','Vice-president')],
+      ['treasurer',tx('Trésorier','Treasurer')],
+      ['deputy_treasurer',tx('Trésorier adjoint','Deputy treasurer')],
+      ['secretary',tx('Secrétaire','Secretary')],
+      ['deputy_secretary',tx('Secrétaire adjoint','Deputy secretary')],
+      ['auditor',tx('Commissaire / Auditeur','Auditor')],
+      ['censor',tx('Censeur','Censor')],
+      ['bureau',tx('Membre du Bureau','Board member')]
+    ];
+const memberRoleNames=values=>{
+  const labels=new Map([...boardRoleChoices(),['member',tx('Membre','Member')],['founder',tx('Fondateur','Founder')],['admin',tx('Administrateur','Administrator')]]);
+  return values.map(x=>labels.get(String(x).toLowerCase())??x).join(', ');
+};
 const renderMembers = async providedMembers => {
     const stagedMembers = stagedGroupRender?.members;
     if (stagedGroupRender && providedMembers === undefined) stagedGroupRender.members = undefined;
@@ -883,18 +899,7 @@ const renderMembers = async providedMembers => {
     }
     bureauSummary.hidden=false;
     bureauSummary.textContent=tx(`Bureau habilité (${bureauManagers.length} gestionnaire(s)) : `,'Authorized board ('+bureauManagers.length+' manager(s)): ')+(bureauManagers.length?bureauManagers.map(m=>memberDisplay(m)).join(', '):tx('Aucun membre du Bureau désigné','No board member assigned'));
-    const bureauPresetRoles=[
-      ['manager',tx('Gestionnaire','Manager')],
-      ['president',tx('Président','President')],
-      ['vice_president',tx('Vice-président','Vice-president')],
-      ['treasurer',tx('Trésorier','Treasurer')],
-      ['deputy_treasurer',tx('Trésorier adjoint','Deputy treasurer')],
-      ['secretary',tx('Secrétaire','Secretary')],
-      ['deputy_secretary',tx('Secrétaire adjoint','Deputy secretary')],
-      ['auditor',tx('Commissaire / Auditeur','Auditor')],
-      ['censor',tx('Censeur','Censor')],
-      ['bureau',tx('Membre du Bureau','Board member')]
-    ];
+    const bureauPresetRoles=boardRoleChoices();
     for (const m of ordered) {
         const li = document.createElement('li');li.dataset.membershipId=m.id;
         if(isManager()){const rankLabel=document.createElement('label');rankLabel.className='member-number-editor';const rankText=document.createElement('span');rankText.textContent=tx('N°','No.');const rankInput=document.createElement('input');rankInput.type='number';rankInput.min='1';rankInput.step='1';rankInput.value=String(Number(m.memberNumber)||'');rankInput.dataset.memberNumberInput=m.id;rankInput.setAttribute('aria-label',tx('Numéro de classement de '+m.displayName,'Ranking number for '+m.displayName));rankLabel.append(rankText,rankInput);li.append(rankLabel);}
@@ -1272,8 +1277,10 @@ const cellHasPendingLocal=detail=>{
 const setCellSyncedState=detail=>{
   const selector=financialLiveSelector?.(detail)||'';
   for(const cell of selector?document.querySelectorAll(selector):[]){
+    delete cell.dataset.awaitingComparison;
+    cell.querySelector('.eco-cell-compare')?.remove();
     cell.dataset.saveState='CONFIRMED';cell.classList.add('is-confirmed');cell.classList.remove('is-failed');
-    const state=cell.querySelector('.cell-save-state');if(state){state.textContent=tx('✓ Synchronisé','✓ Synced');state.hidden=false;setTimeout(()=>{if(state.textContent.includes('Synchron')||state.textContent.includes('Synced'))state.hidden=true;},2200);}
+    const state=cell.querySelector('.cell-save-state');if(state){state.removeAttribute('title');state.removeAttribute('aria-label');state.textContent=tx('✓ Synchronisé','✓ Synced');state.hidden=false;setTimeout(()=>{if(state.textContent.includes('Synchron')||state.textContent.includes('Synced'))state.hidden=true;},2200);}
     cell.classList.remove('has-local-pending','has-review-pending','is-conflict','is-critical-conflict');
     cell.querySelector('.cell-sync-state.pending')?.remove();
   }
@@ -1299,146 +1306,184 @@ const confrontationLabel=(collection,id,fallback)=>{
   return String(row?.displayName??row?.name??row?.title??fallback??id);
 };
 const showOfflineFinancialConfrontation=preview=>new Promise(resolve=>{
-  const rows=Array.isArray(preview?.rows)?preview.rows:[];
+  const rows=preview.rows;
   if(!rows.length){resolve({applyIds:[],keepServerIds:[]});return;}
-  document.getElementById('offlineFinancialConfrontation')?.remove();
-  const decisions=new Map(rows.map(row=>[row.outboxId,row.sameAmount?'APPLY_LOCAL':'']));
-  const dialog=document.createElement('dialog');dialog.id='offlineFinancialConfrontation';dialog.className='offline-confrontation-dialog';
-  const head=document.createElement('div');head.className='offline-confrontation-head';
-  const title=document.createElement('div'),h=document.createElement('h2'),intro=document.createElement('p');
-  h.textContent=tx('Confrontation des données au retour en ligne','Data review when returning online');
-  intro.textContent=tx(
-    'Eco-System a trouvé des modifications enregistrées hors ligne sur cet appareil. Vérifiez ce qui existe déjà et ce que cet appareil propose avant la synchronisation.',
-    'Eco-System found changes saved offline on this device. Review what already exists and what this device proposes before syncing.'
-  );
-  title.append(h,intro);
-  const stats=document.createElement('div');stats.className='offline-confrontation-stats';
-  const divergent=rows.filter(x=>!x.sameAmount).length,changed=rows.filter(x=>x.serverChangedSinceBaseline).length;
-  for(const [value,label] of [[rows.length,tx('modification(s)','change(s)')],[divergent,tx('divergence(s)','difference(s)')],[changed,tx('valeur(s) distante(s) modifiée(s)','server value(s) changed')]]){
-    const metric=document.createElement('div');metric.innerHTML='<strong>'+String(value)+'</strong><span>'+label+'</span>';stats.append(metric);
+  const el=(tag,cls,text)=>{
+    const node=document.createElement(tag);if(cls)node.className=cls;
+    if(text!==undefined)node.textContent=text;return node;
+  };
+  const button=(name,fn,cls='secondary')=>{
+    const b=el('button',cls,name);b.type='button';b.onclick=fn;return b;
+  };
+  const dialog=el('dialog','offline-confrontation-dialog');
+  dialog.id='offlineFinancialConfrontation';
+  dialog.setAttribute('aria-labelledby','ecoCompareTitle');
+  dialog.setAttribute('aria-describedby','ecoCompareHelp');
+  const choices=new Map(rows.map(row=>[row.outboxId,row.sameAmount?'APPLY_LOCAL':'']));
+  const cards=new Map(),grouped=new Map();
+  for(const row of rows){
+    const list=grouped.get(row.meetingId)??[];list.push(row);grouped.set(row.meetingId,list);
   }
-  const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.className='ghost offline-confrontation-close';closeBtn.textContent='✕';closeBtn.setAttribute('aria-label',tx('Fermer et décider plus tard','Close and decide later'));
-  head.append(title,stats,closeBtn);dialog.append(head);
-
-  const toolbar=document.createElement('div');toolbar.className='offline-confrontation-toolbar';
-  const applyAll=document.createElement('button');applyAll.type='button';applyAll.className='primary';applyAll.textContent=tx('Appliquer toutes mes modifications','Apply all my changes');
-  const keepAll=document.createElement('button');keepAll.type='button';keepAll.className='secondary';keepAll.textContent=tx('Conserver toutes les données déjà présentes','Keep all existing data');
-  const hint=document.createElement('span');hint.className='hint';hint.textContent=tx('Les confirmations identiques restent envoyées afin de conserver leur date de validation.','Identical confirmations are still sent so their validation time is preserved.');
-  toolbar.append(applyAll,keepAll,hint);dialog.append(toolbar);
-
-  const wrap=document.createElement('div');wrap.className='matrix-wrap offline-confrontation-wrap';
-  const table=document.createElement('table');table.className='meeting-matrix offline-confrontation-table';
-  const thead=document.createElement('thead');thead.innerHTML='<tr><th>'+tx('Membre','Member')+'</th><th>'+tx('Rubrique','Rubric')+'</th><th>'+tx('Source','Source')+'</th><th>'+tx('Montant','Amount')+'</th><th>'+tx('Version / date','Version / date')+'</th><th>'+tx('Décision','Decision')+'</th></tr>';table.append(thead);
-  const grouped=new Map();
-  for(const row of rows){const key=String(row.meetingId);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(row);}
-  const decisionButtons=new Map();
-
-  const setDecision=(row,value)=>{
-    if(row.sameAmount)value='APPLY_LOCAL';
-    decisions.set(row.outboxId,value);
-    const pair=decisionButtons.get(row.outboxId);
-    if(pair){
-      pair.apply.classList.toggle('active',value==='APPLY_LOCAL');
-      pair.keep.classList.toggle('active',value==='KEEP_SERVER');
-      pair.apply.setAttribute('aria-pressed',String(value==='APPLY_LOCAL'));
-      pair.keep.setAttribute('aria-pressed',String(value==='KEEP_SERVER'));
-    }
-    updateConfirm();
+  const exit=decision=>{dialog.close();dialog.remove();resolve(decision);};
+  const defer=()=>exit(null);
+  const head=el('div','offline-confrontation-head'),heading=el('div');
+  const title=el('h2','',tx('Quel montant faut-il retenir ?','Which amount should be kept?'));
+  title.id='ecoCompareTitle';
+  const help=el('p','',tx('Comparez avec votre cahier ou le reçu. Un seul montant sera retenu pour chaque rubrique de la séance. Les deux montants ne s’additionnent pas.','Check the register or receipt. Only one amount is kept for each category in the meeting. The amounts are never added together.'));
+  help.id='ecoCompareHelp';
+  const group=groups.find(x=>x.id===app.activeGroup());
+  heading.append(el('div','eco-compare-kicker',[group?.name,tx('Vérification des saisies','Check entries')].filter(Boolean).join(' · ')),title,help);
+  const close=button('×',defer,'ghost offline-confrontation-close');
+  close.setAttribute('aria-label',tx('Fermer et décider plus tard','Close and decide later'));
+  head.append(heading,close);
+  const wrap=el('div','offline-confrontation-wrap');
+  const footer=el('div','offline-confrontation-footer'),summary=el('div','eco-compare-summary');
+  summary.setAttribute('role','status');summary.setAttribute('aria-live','polite');
+  const confirm=button(tx('Valider et synchroniser','Confirm and sync'),()=>{
+    if(confirm.disabled)return;
+    const ids=value=>rows.filter(r=>choices.get(r.outboxId)===value).map(r=>r.outboxId);
+    exit({keepServerIds:ids('KEEP_SERVER'),applyIds:ids('APPLY_LOCAL')});
+  },'primary');
+  const later=button(tx('Plus tard','Later'),defer,'ghost');
+  const next=button(tx('Écart suivant','Next difference'),()=>{
+    const row=rows.find(r=>!choices.get(r.outboxId));if(!row)return;
+    const card=cards.get(row.outboxId).card;card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});
+  },'link-btn');
+  const refresh=()=>{
+    const left=rows.filter(r=>!choices.get(r.outboxId)).length;
+    confirm.disabled=left>0;next.hidden=left===0||rows.length<2;
+    const n=rows.filter(r=>!r.sameAmount&&choices.get(r.outboxId)==='APPLY_LOCAL').length;
+    summary.textContent=left
+      ?tx(left===1?'1 montant à choisir':left+' montants à choisir sur '+rows.length,(rows.length-left)+' of '+rows.length+' checked · '+left+' to decide')
+      :tx(n===0?'Les montants du groupe restent inchangés.':n===1?'1 montant du groupe sera remplacé.':n+' montants du groupe seront remplacés.',n+' group amount(s) will be replaced.');
   };
-  const bulk=(meetingId,value)=>{for(const row of rows.filter(x=>String(x.meetingId)===String(meetingId)))setDecision(row,value);};
-  const renderGroup=(meetingId,groupRows)=>{
-    const tbody=document.createElement('tbody');tbody.dataset.meetingId=meetingId;
-    const section=document.createElement('tr');section.className='offline-confrontation-session';
-    const cell=document.createElement('th');cell.colSpan=6;
-    const left=document.createElement('div'),label=document.createElement('strong'),actions=document.createElement('div');
-    const meeting=meetings.find(x=>String(x.id)===meetingId);
-    label.textContent=meeting?meetingLabel(meeting):tx('Séance ','Meeting ')+meetingId;
-    const useLocal=document.createElement('button');useLocal.type='button';useLocal.className='link-btn';useLocal.textContent=tx('Tout appliquer pour cette séance','Apply all for this meeting');
-    const useServer=document.createElement('button');useServer.type='button';useServer.className='link-btn';useServer.textContent=tx('Tout conserver pour cette séance','Keep existing for this meeting');
-    useLocal.onclick=()=>bulk(meetingId,'APPLY_LOCAL');useServer.onclick=()=>bulk(meetingId,'KEEP_SERVER');
-    actions.append(useLocal,useServer);left.append(label,actions);cell.append(left);section.append(cell);tbody.append(section);
-
-    for(const row of groupRows){
+  const select=(row,value)=>{
+    if(row.sameAmount)return;
+    choices.set(row.outboxId,value);
+    const {mine,theirs,result}=cards.get(row.outboxId);
+    const local=value==='APPLY_LOCAL';
+    mine.setAttribute('aria-pressed',String(local));theirs.setAttribute('aria-pressed',String(!local));
+    result.dataset.choice=value;
+    result.textContent=local
+      ?tx('Après validation, '+fmt(row.localAmount)+' remplacera '+fmt(row.canonicalAmount)+' dans le groupe.','Once confirmed, '+fmt(row.localAmount)+' will replace '+fmt(row.canonicalAmount)+' in the group.')
+      :tx('Le groupe gardera '+fmt(row.canonicalAmount)+'. Cette saisie locale sera classée sans envoi.','The group keeps '+fmt(row.canonicalAmount)+'. This local entry will be archived without sending.');
+  };
+  const bulk=(list,value)=>{for(const row of list)select(row,value);refresh();};
+  const toolbar=el('div','offline-confrontation-toolbar');
+  toolbar.append(button(tx('Conserver toutes les données déjà présentes','Keep all existing data'),()=>bulk(rows,'KEEP_SERVER')),
+    button(tx('Appliquer toutes mes modifications','Apply all my changes'),()=>bulk(rows,'APPLY_LOCAL')));
+  const reset=button(tx('Annuler mes choix','Reset choices'),()=>{
+    for(const r of rows){
+      if(r.sameAmount)continue;
+      const c=cards.get(r.outboxId);choices.set(r.outboxId,'');
+      c.mine.setAttribute('aria-pressed','false');c.theirs.setAttribute('aria-pressed','false');
+      c.result.textContent=c.initial;delete c.result.dataset.choice;
+    }
+    refresh();
+  },'link-btn');
+  toolbar.append(reset);
+  const note=el('details','eco-compare-guide');
+  note.append(el('summary','',tx('Pourquoi cette vérification ? Que se passe-t-il ensuite ?','Why review? What happens next?')),
+    el('p','',tx('Une saisie restée sur cet appareil attend une décision. Le montant du groupe est celui qu’Eco a déjà confirmé aux gestionnaires. Vérifiez la date et le justificatif avant de choisir.','This device has an entry awaiting a decision. The group amount was already confirmed by Eco. Check dates and supporting evidence first.')),
+    el('p','',tx('Vous pouvez modifier vos choix jusqu’à « Valider et synchroniser ». Avec « Plus tard », ces montants restent à vérifier. Les saisies indépendantes continuent à partir.','Change choices until you confirm and sync. “Later” leaves these amounts pending. Independent entries keep syncing.')),
+    el('p','',tx('Le mode de la séance détermine quand le membre reçoit sa fiche. En mode synthèse, un gestionnaire doit encore publier. En mode immédiat, Eco la partage après confirmation.','The meeting mode controls delivery. Summary mode requires manager publication. Immediate mode shares the entry on confirmation.')));
+  wrap.append(note);
+  if(grouped.size>1)wrap.append(toolbar);
+  let index=0;
+  for(const [id,list] of grouped){
+    const meeting=meetings.find(x=>x.id===id);
+    const section=el('section','eco-compare-meeting'),top=el('div','eco-compare-session');
+    top.append(el('strong','',meeting?meetingLabel(meeting):tx('Séance ','Meeting ')+id));
+    if(grouped.size===1&&rows.length>1)top.append(toolbar);
+    else if(rows.length===1)top.append(reset);
+    else if(list.length>1){
+      top.append(button(tx('Garder la séance du groupe','Keep group meeting values'),()=>bulk(list,'KEEP_SERVER')),
+        button(tx('Utiliser mes saisies de cette séance','Use my entries for this meeting'),()=>bulk(list,'APPLY_LOCAL')));
+    }
+    section.append(top);
+    for(const row of list){
       const member=confrontationLabel(members,row.membershipId,row.membershipId),rubric=confrontationLabel(rubrics,row.rubricId,row.rubricId);
-      const serverTr=document.createElement('tr');serverTr.className='offline-confrontation-server';
-      const localTr=document.createElement('tr');localTr.className='offline-confrontation-local';
-      const memberCell=document.createElement('th');memberCell.rowSpan=2;memberCell.textContent=member;
-      const rubricCell=document.createElement('th');rubricCell.rowSpan=2;rubricCell.textContent=rubric;
-      const serverSource=document.createElement('td');serverSource.textContent=tx('Déjà présent','Existing');
-      const serverAmount=document.createElement('td');serverAmount.className='amount';serverAmount.textContent=fmt(row.canonicalAmount);
-      const serverMeta=document.createElement('td');serverMeta.textContent='v'+String(row.canonicalVersion)+(row.canonicalUpdatedAt?' · '+date(row.canonicalUpdatedAt):'');
-      const localSource=document.createElement('td');localSource.textContent=tx('Cet appareil','This device');
-      const localAmount=document.createElement('td');localAmount.className='amount';localAmount.textContent=fmt(row.localAmount);
-      const localMeta=document.createElement('td');localMeta.textContent=tx('Enregistré ','Saved ')+date(row.recordedAt);
-      const decision=document.createElement('td');decision.rowSpan=2;decision.className='offline-confrontation-decision';
-      if(row.sameAmount){
-        const same=document.createElement('span');same.className='pill success';same.textContent=tx('Même montant · confirmer','Same amount · confirm');decision.append(same);
-      }else{
-        const apply=document.createElement('button');apply.type='button';apply.className='secondary';apply.textContent=tx('Appliquer cet appareil','Use this device');
-        const keep=document.createElement('button');keep.type='button';keep.className='secondary';keep.textContent=tx('Conserver présent','Keep existing');
-        apply.onclick=()=>setDecision(row,'APPLY_LOCAL');keep.onclick=()=>setDecision(row,'KEEP_SERVER');
-        decisionButtons.set(row.outboxId,{apply,keep});decision.append(apply,keep);
-        if(row.serverChangedSinceBaseline){
-          const warn=document.createElement('small');warn.className='offline-confrontation-warning';warn.textContent=tx('La valeur distante a changé depuis votre départ hors ligne.','The server value changed while you were offline.');decision.append(warn);
-        }
-      }
-      serverTr.append(memberCell,rubricCell,serverSource,serverAmount,serverMeta,decision);
-      localTr.append(localSource,localAmount,localMeta);
-      tbody.append(serverTr,localTr);
+      const card=el('article','eco-compare-card');card.tabIndex=-1;
+      const name=el('h3','',member+' · '+rubric);name.id='ecoCompareRow'+(++index);
+      card.setAttribute('aria-labelledby',name.id);
+      const heading=el('div','eco-compare-row-title'),delta=row.localAmount-row.canonicalAmount;
+      heading.append(name,el('span','eco-compare-delta',row.sameAmount?tx('Même montant','Same amount'):tx('Écart de ','Difference of ')+fmt(Math.abs(delta))));
+      const reason=row.clockReview
+        ?tx('Eco n’a pas pu vérifier l’heure de votre saisie. Confirmez le montant à retenir.','Eco could not verify your entry time. Confirm the correct amount.')
+        :row.serverChangedSinceBaseline
+          ?tx('Le groupe a été mis à jour depuis votre dernière copie.','The group has changed since your last copy.')
+          :tx('Votre saisie attend confirmation.','Your entry needs confirmation.');
+      card.append(heading,el('p','eco-compare-reason',tx('Montant de départ','Starting amount')+' · '+fmt(row.baselineAmount)+' — '+reason));
+      const options=el('div','eco-compare-options');
+      const actor=members.find(m=>m.userId===row.canonicalActorId)?.displayName;
+      const mineLabel=tx('Cet appareil · votre saisie','This device · your entry');
+      const groupLabel=tx('Déjà présent dans le groupe','Already in the group');
+      const option=(local,label,amount,author,at)=>{
+        const box=el('div','eco-compare-option');
+        box.append(el('span','',label),el('strong','',fmt(amount)),el('small','',[author,at?date(at):''].filter(Boolean).join(' · ')||tx('Aucune saisie antérieure','No earlier entry')));
+        options.append(box);
+        if(row.sameAmount)return;
+        const b=button((local?tx('Retenir ','Use '):tx('Garder ','Keep '))+fmt(amount),()=>{select(row,local?'APPLY_LOCAL':'KEEP_SERVER');refresh();});
+        b.setAttribute('aria-pressed','false');
+        b.setAttribute('aria-label',local?tx('Appliquer cet appareil','Apply this device'):tx('Conserver présent','Keep existing'));
+        b.setAttribute('aria-description',label+' · '+fmt(amount)+' · '+member+' · '+rubric);
+        box.append(b);return b;
+      };
+      const theirs=option(false,groupLabel,row.canonicalAmount,actor,row.canonicalUpdatedAt);
+      const mine=option(true,mineLabel,row.localAmount,tx('Vous','You'),row.recordedAt);
+      const initial=row.sameAmount?tx('Même montant · confirmer conserve la date de votre validation sans double versement.','Same amount · confirmation preserves the time without counting twice.')
+        :tx('Votre saisie est de '+fmt(Math.abs(delta))+(delta>0?' de plus.':' de moins.')+' Choisissez le montant exact.', 'Your entry is '+fmt(Math.abs(delta))+(delta>0?' higher.':' lower.')+' Choose the correct amount.');
+      const result=el('p','eco-compare-result',initial);result.setAttribute('aria-live','polite');
+      cards.set(row.outboxId,{card,mine,theirs,result,initial});
+      card.append(options,result);section.append(card);
     }
-    table.append(tbody);
-  };
-  for(const [meetingId,groupRows] of grouped)renderGroup(meetingId,groupRows);
-  wrap.append(table);dialog.append(wrap);
-
-  const footer=document.createElement('div');footer.className='offline-confrontation-footer';
-  const later=document.createElement('button');later.type='button';later.className='ghost';later.textContent=tx('Plus tard','Later');
-  const confirm=document.createElement('button');confirm.type='button';confirm.className='primary';
-  const unresolved=document.createElement('span');unresolved.className='hint';
-  const updateConfirm=()=>{
-    const left=rows.filter(row=>!row.sameAmount&&!decisions.get(row.outboxId)).length;
-    confirm.disabled=left>0;confirm.textContent=left?tx('Décidez encore '+left+' ligne(s)','Decide '+left+' more row(s)'):tx('Valider et synchroniser','Confirm and sync');
-    unresolved.textContent=left?tx(left+' divergence(s) à décider.',''+left+' difference(s) still need a decision.'):'';
-  };
-  applyAll.onclick=()=>{
-    for(const row of rows)setDecision(row,'APPLY_LOCAL');
-    unresolved.textContent=tx('Choix prêts · cliquez sur « Valider et synchroniser » pour enregistrer et fermer.','Choices ready · click “Confirm and sync” to save and close.');
-    confirm.focus?.({preventScroll:true});
-  };
-  keepAll.onclick=()=>{
-    for(const row of rows)setDecision(row,row.sameAmount?'APPLY_LOCAL':'KEEP_SERVER');
-    unresolved.textContent=tx('Choix prêts · cliquez sur « Valider et synchroniser » pour enregistrer et fermer.','Choices ready · click “Confirm and sync” to save and close.');
-    confirm.focus?.({preventScroll:true});
-  };
-  const defer=()=>{dialog.close();dialog.remove();resolve(null);};
-  later.onclick=defer;
-  closeBtn.onclick=defer;
-  dialog.addEventListener('cancel',event=>{event.preventDefault();defer();});
-  confirm.onclick=()=>{
-    const keepServerIds=rows.filter(row=>decisions.get(row.outboxId)==='KEEP_SERVER').map(row=>row.outboxId);
-    const applyIds=rows.filter(row=>decisions.get(row.outboxId)==='APPLY_LOCAL').map(row=>row.outboxId);
-    dialog.close();dialog.remove();resolve({applyIds,keepServerIds});
-  };
-  footer.append(unresolved,later,confirm);dialog.append(footer);document.body.append(dialog);updateConfirm();dialog.showModal();
+    wrap.append(section);
+  }
+  if(rows.length===1)wrap.append(toolbar);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();defer();});
+  footer.append(summary,next,later,confirm);dialog.append(head,wrap,footer);document.body.append(dialog);refresh();dialog.showModal();
 });
+let reviewDeferredScope='';
 const reviewOfflineFinancialBacklog=async(force=false)=>{
   if(!isManager()||!app.activeGroup?.())return true;
-  const pending=app.pendingFinancialCellTargets?.()??[];if(!pending.length)return true;
-  if(offlineConfrontationDeferred&&!force)return false;
+  const pending=app.pendingFinancialCellTargets?.()??[];
+  const scope=dashboardScope();
+  if(!pending.length){offlineConfrontationDeferred=false;return true;}
+  // A known hold is enforced by the Outbox itself, including on another
+  // recovery path. Do not make an unrelated validation wait for a snapshot.
+  if(offlineConfrontationDeferred&&!force&&reviewDeferredScope===scope&&app.heldReviewsCoverOfflineTargets())return true;
   const preview=await app.previewOfflineFinancialConfrontation();
+  if(scope!==dashboardScope()||!isManager())return false;
   if(!preview.rows?.length)return true;
-  // No remote change since this device's baseline = no conflict to arbitrate.
-  // Sync automatically; only real concurrent divergence opens the confrontation
-  // dialog. This keeps reconnect under five seconds without hiding conflicts.
-  const clockReview=pending.some(x=>x.status==='CONFLICT'&&x.businessStatus==='CLOCK_REVIEW');
+  const clockReview=preview.rows.some(row=>row.requiresReview);
   if(!force&&!clockReview&&preview.rows.every(row=>row.sameAmount||!row.serverChangedSinceBaseline))return true;
-  for(const row of preview.rows)if(!row.sameAmount&&row.serverChangedSinceBaseline)markCriticalFinancialConflict({...row,amount:row.localAmount});
-  const reviewGroup=String(app.activeGroup());
-  const decision=await showOfflineFinancialConfrontation(preview);
-  if(String(app.activeGroup())!==reviewGroup)return false;
-  if(!decision){offlineConfrontationDeferred=true;return false;}
+  const rows=preview.rows.filter(row=>row.requiresReview||(!row.sameAmount&&row.serverChangedSinceBaseline));
+  if(!rows.length)return true;
+  for(const row of rows)markCriticalFinancialConflict({...row,amount:row.localAmount});
+  const reviewed={...preview,rows};
+  const answer=showOfflineFinancialConfrontation(reviewed);
+  // Do not keep independent commands waiting for a human decision.
+  const safe=app.outboxItems().some(x=>['PENDING','FAILED'].includes(x.status)&&!rows.some(r=>r.outboxId===x.id));
+  const sending=safe?app.syncOutbox().catch(()=>null):null;
+  const decision=await answer;
+  if(sending)await sending;
+  if(scope!==dashboardScope()||!isManager())return false;
+  reviewDeferredScope=scope;
+  if(!decision){offlineConfrontationDeferred=true;return true;}
   try{
-    const retained=await app.resolveOfflineFinancialConfrontation(preview,decision);
+    // Keep a stale selection from replacing even one later revision.
+    const latest=await app.previewOfflineFinancialConfrontation();
+    if(scope!==dashboardScope()||!isManager())return false;
+    const byId=new Map(latest.rows.map(x=>[x.outboxId,x]));
+    if(rows.some(r=>{
+      const current=byId.get(r.outboxId);
+      return !current||current.canonicalAmount!==r.canonicalAmount||current.canonicalVersion!==r.canonicalVersion||current.localAmount!==r.localAmount;
+    })){
+      toast(tx('Un montant a changé pendant la comparaison. Vérifiez la nouvelle valeur avant de confirmer.','An amount changed during review. Check the updated amount before confirming.'));
+      offlineConfrontationDeferred=false;return reviewOfflineFinancialBacklog(true);
+    }
+    const retained=await app.resolveOfflineFinancialConfrontation(reviewed,decision);
+    if(scope!==dashboardScope())return false;
     financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));
     for(const row of retained){
       const key=financialCellKey(row.membershipId,row.rubricId,row.meetingId);
@@ -1452,35 +1497,52 @@ const reviewOfflineFinancialBacklog=async(force=false)=>{
     return true;
   }catch(error){
     offlineConfrontationDeferred=true;
-    fail(error);
+    toast(tx('Comparaison interrompue. Les saisies sont conservées. Rouvrez « Comparer les montants » en ligne.','Review interrupted. Entries are saved. Reopen “Compare amounts” online.'));
     return false;
   }
+};
+const openAmountReview=()=>{
+  if(navigator.onLine===false){toast(tx('Revenez en ligne pour comparer avec le montant confirmé du groupe.','Reconnect to compare against the confirmed group amount.'));return;}
+  offlineConfrontationDeferred=false;void resumeOnline({forceConfrontation:true}).catch(fail);
+};
+const linkAmountReview=cell=>{
+  const rail=cell.querySelector('.cell-status-rail');
+  if(!rail||rail.querySelector('.eco-cell-compare'))return;
+  cell.dataset.awaitingComparison='1';
+  const compare=document.createElement('button');compare.type='button';compare.className='eco-cell-compare';
+  compare.textContent=tx('Comparer','Compare');compare.title=tx('Comparer ma saisie avec le montant du groupe','Compare my entry with the group amount');
+  compare.onclick=event=>{event.stopPropagation();openAmountReview();};
+  rail.prepend(compare);
 };
 const markCriticalFinancialConflict=detail=>{
   const membershipId=String(detail.membershipId??''),rubricId=String(detail.rubricId??''),meetingId=String(detail.meetingId??'');
   const key=financialCellKey(membershipId,rubricId,meetingId);
   const prevMeta=financialReviewMetaCache.get(key)??{};
-  financialReviewMetaCache.set(key,{...prevMeta,isConflict:true,hasOpenDispute:true,conflictLocalAmount:detail.amount});
+  financialReviewMetaCache.set(key,{...prevMeta,conflictLocalAmount:detail.amount});
   const selector=`.matrix-cell-entry[data-meeting-id="${CSS.escape(meetingId)}"][data-membership-id="${CSS.escape(membershipId)}"][data-rubric-id="${CSS.escape(rubricId)}"]`;
   for(const cell of document.querySelectorAll(selector)){
     cell.classList.add('is-conflict','is-critical-conflict');
     cell.dataset.reviewTone='dispute';
-    const state=cell.querySelector('.cell-save-state');if(state){state.hidden=false;state.textContent=tx(`CONFLIT : cet appareil avait ${fmt(detail.amount)} ; une autre valeur a été synchronisée. Vérification obligatoire.`,`CONFLICT: this device had ${fmt(detail.amount)}; another value was synchronized. Review required.`);}
+    if(app.financialReviewPending(meetingId,membershipId,rubricId))linkAmountReview(cell);
+    const state=cell.querySelector('.cell-save-state');if(state){state.removeAttribute('aria-label');state.removeAttribute('title');state.hidden=false;state.textContent=tx('À comparer','Compare');}
   }
   cellInspectorUI?.refreshOpen?.(key);
-  try{showFinancialAlert({title:tx('Conflit financier à résoudre','Financial conflict to resolve'),message:tx(`La même cellule a été modifiée sur plusieurs appareils. Valeur locale : ${fmt(detail.amount)}. Aucune valeur divergente n’a été écrasée silencieusement.`,`The same cell was edited on multiple devices. Local value: ${fmt(detail.amount)}. No divergent value was silently overwritten.`),conflict:true,closed:true,action:{view:'sessions',meetingId:detail.meetingId,membershipId:detail.membershipId,rubricId:detail.rubricId,label:tx('Voir la cellule','Open cell')}});}catch{}
+  const who=confrontationLabel(members,membershipId,tx('Membre','Member')),what=confrontationLabel(rubrics,rubricId,tx('Rubrique','Category'));
+  const other=detail.canonicalAmount??detail.newAmount;
+  const label=[who,what,tx('Cet appareil ','This device ')+fmt(detail.amount),Number.isSafeInteger(other)?tx('Groupe ','Group '):''].filter(Boolean).join(' · ')+(Number.isSafeInteger(other)?fmt(other):'');
+  try{showFinancialAlert({title:tx('Montant à vérifier','Check amount'),message:label,conflict:true,closed:true,action:{view:'sessions',meetingId:detail.meetingId,membershipId:detail.membershipId,rubricId:detail.rubricId,label:tx('Voir la cellule','Open cell')}});}catch{}
   if((app.pendingFinancialCellTargets?.()??[]).length){
     const bar=document.querySelector('#financialAlertBar');
     if(bar)bar.dataset.criticalCellKey=key;
     if(bar&&!bar.querySelector('[data-financial-confrontation]')){
       const review=document.createElement('button');review.type='button';review.dataset.financialConfrontation='1';review.textContent=tx('Comparer les montants','Compare amounts');
-      review.onclick=()=>{offlineConfrontationDeferred=false;void resumeOnline({forceConfrontation:true}).catch(fail);};bar.append(review);
+      review.onclick=openAmountReview;bar.append(review);
     }
   }
 };
 const renderPersistedFinancialConflicts=()=>{
   for(const item of app.outboxItems?.()??[]){
-    if(!['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)||item.status!=='CONFLICT')continue;
+    if(!['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)||item.status!=='CONFLICT'||item.payload?.groupId!==app.activeGroup()||item.actorId!==app.currentActor()||!isManager())continue;
     const p=item.payload??{};markCriticalFinancialConflict({meetingId:p.meetingId,membershipId:p.membershipId,rubricId:p.rubricId,amount:Number(p.targetAmount??0),idempotencyKey:item.idempotencyKey});
   }
 };
@@ -1593,6 +1655,19 @@ const ensureFinancialWorkUI=()=>financialWorkUI??=createFinancialWorkUI({app,tx,
     }
     return rows;
   },notify:toast,resume:()=>resumeOnline(),isLiveConnected:()=>liveChannelConnected,
+  compareAmounts:openAmountReview,
+  retryEntries:async(meetingId,membershipId)=>{
+    const scope=dashboardScope();if(!isManager())return;
+    try{
+      for(const item of app.outboxItems()){
+        const p=item.payload;
+        if(scope!==dashboardScope())return;
+        if(item.status==='FAILED'&&p.groupId===app.activeGroup()&&p.meetingId===meetingId&&p.membershipId===membershipId&&item.attempts>=5&&
+          ['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2','FINANCIAL_SHEET_ENTRY_V1'].includes(item.type))await app.retryOutboxItem(item.id);
+      }
+      app.forceTransportRetry();await resumeOnline();
+    }catch(e){fail(e);}
+  },
   waitForEntries:async(meetingId,membershipId)=>{
     const scope=dashboardScope(),matches=x=>x.meetingId===meetingId&&(!membershipId||x.membershipId===membershipId);
     await Promise.all([...financialLocalSubmissions.values()].filter(matches).map(x=>x.done));
@@ -1655,6 +1730,7 @@ const submitFinancialCellElement=async (validate,stillValid)=>{
     if(priorityUI.blocked(holder))return;
     const membershipId=String(holder.dataset.membershipId??''),rubricId=String(holder.dataset.rubricId??''),meetingId=String(holder.dataset.meetingId??'');
     const member=members.find(x=>x.id===membershipId),rubric=rubrics.find(x=>x.id===rubricId);
+    if(app.financialReviewPending(meetingId,membershipId,rubricId)){openAmountReview();return;}
     if(!member||!rubric||!meetingId){traceFinancialCell('CELL_FAIL',{membershipId,rubricId,meetingId,error:'CELL_CONTEXT_NOT_FOUND'});fail(new Error('CELL_CONTEXT_NOT_FOUND'));return;}
     const cellKey=financialCellKey(membershipId,rubricId,meetingId),wrap=holder.closest('.matrix-wrap'),wrapState=wrap?{left:wrap.scrollLeft,top:wrap.scrollTop}:null;
     const clearRemoteDraft=()=>{void Promise.resolve(identityLiveUI.publishSignal?.('FINANCIAL_DRAFT_CLEAR',{kind:'FINANCIAL_CELL',priority:1,meetingId,membershipId,rubricId})).catch(()=>{});};
@@ -1768,9 +1844,14 @@ const submitFinancialCellElement=async (validate,stillValid)=>{
           financialPendingSheetEntries=financialPendingSheetEntries.filter(x=>!(x.membershipId===membershipId&&x.rubricId===rubricId&&x.meetingId===meetingId));
           financialPendingSheetEntries.push({membershipId,rubricId,meetingId,amount:nature==='REPAYMENT'?target-current:target,status:'PENDING',nature});
         }
-        setCellState('QUEUED_OFFLINE',tx('Enregistré sur cet appareil · synchro en attente','Saved on this device · pending sync'));
+        const online=navigator.onLine!==false&&!app.transportState().degraded&&!app.serverBudgetState().blocked;
+        setCellState('QUEUED_OFFLINE',online?tx('Envoi en cours','Sending…'):tx('Synchro en attente','Pending sync'));
+        const hint=tx('Enregistré sur cet appareil · synchro en attente. Eco n’a pas encore confirmé ce montant au groupe.','Saved on this device · pending sync. Eco has not confirmed this amount to the group yet.');
+        for(const match of document.querySelectorAll(financialLiveSelector({meetingId,membershipId,rubricId}))){
+          const line=match.querySelector('.cell-save-state');if(line){line.title=hint;line.setAttribute('aria-label',hint);}
+        }
         traceFinancialCell('CELL_LOCAL_COMMIT',{cellKey,target,status:'QUEUED'});
-        toast(tx('✓ Valeur enregistrée sur cet appareil · synchronisation automatique en attente.','✓ Value saved on this device · automatic sync pending.'));
+        if(!online)toast(tx('✓ Valeur enregistrée sur cet appareil. Le groupe la recevra après reconnexion.','✓ Value saved on this device. The group will receive it on reconnection.'));
         if(navigator.onLine!==false)scheduleFinancialOutboxRecovery({meetingId,membershipId,rubricId,amount:displayTarget,nature});
       }else if(result?.selfBenefit&&result?.requiresIndependentReview!==false){
         currentLabel.textContent=fmt(displayTarget);financialReviewTargets.delete(cellKey);
@@ -1871,6 +1952,7 @@ const makeFinancialEntryCell=({member,rubric,meetingId,editable=true})=>{
     holder.append(badges);
     if(!editable){holder.append(rail);return holder;}
     const input=document.createElement('input');input.type='number';input.min='0';input.step='1';input.inputMode='numeric';input.className='cell-target-input';input.placeholder=current>0?tx('Modifier…','Change…'):tx('Saisir…','Enter…');input.setAttribute('aria-label',tx('Nouvelle valeur totale','New total value'));
+    if(app.financialReviewPending(meetingId,member.id,rubric.id)){holder.append(rail);linkAmountReview(holder);}
     const restoredDraft=financialCellDrafts.get(persistentCellKey);if(restoredDraft!==undefined)input.value=String(restoredDraft);
     let typingTimer=0,typingActive=false,lastTypingSignal=0,draftAnnounced=false;
     const liveSignalsEnabled=Boolean(identityLiveUI?.publishSignal);
@@ -2241,7 +2323,7 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
       for(const r of visibleRubrics){const th=document.createElement('th');th.scope='col';th.append(contextLink(rubricCaption(r),'rubric',r.id));markRubricHeader(th,rubricMarks.get(r.id),tx);hr.append(th);}
       const totalHead=document.createElement('th');totalHead.textContent=columnGroups.length>1?tx('Total général membre','Member grand total'):tx('Total membre','Member total');hr.append(totalHead);head.append(hr);table.append(head);
       for(const m of displayMembers){
-        const tr=document.createElement('tr'),number=document.createElement('th'),name=document.createElement('th');number.className='member-number-column';number.textContent=String(Number(m.memberNumber)||'—');name.replaceChildren(contextLink(String(m.displayName??''),'member',m.id));const roles=document.createElement('small');roles.textContent=m.roles.join(', ');name.append(roles);name.title=String(m.displayName??'')+(m.roles.length?' · '+m.roles.join(', '):'');addMemberEnvelope(name,m,selectedMeeting,true);tr.append(number,name);const rowTotal=activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0);
+        const tr=document.createElement('tr'),number=document.createElement('th'),name=document.createElement('th');number.className='member-number-column';number.textContent=String(Number(m.memberNumber)||'—');name.replaceChildren(contextLink(String(m.displayName??''),'member',m.id));const roles=document.createElement('small');roles.textContent=memberRoleNames(m.roles);name.append(roles);name.title=String(m.displayName??'')+(m.roles.length?' · '+roles.textContent:'');addMemberEnvelope(name,m,selectedMeeting,true);tr.append(number,name);const rowTotal=activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0);
         tr.dataset.membershipId=m.id;
         for(const r of visibleRubrics){const value=exactCellAmount(m.id,r.id,selectedMeeting);const td=document.createElement('td');td.dataset.rubricId=r.id;td.dataset.rubricFamily=rubricMarks.get(r.id).family;td.append(makeFinancialEntryCell({member:m,rubric:r,meetingId:selectedMeeting,editable:Boolean(editable&&isManager())}));tr.append(td);}
         const total=document.createElement('td');total.className='table-row-total';total.append(financialNumberButton({label:tx('Total membre · ','Member total · ')+m.displayName,total:rowTotal,rows:activeRubrics.map(r=>({label:r.name,id:r.id,type:'rubric',amount:exactCellAmount(m.id,r.id,selectedMeeting)})),fmt,tx,period:meetingLabel(meetings.find(x=>x.id===selectedMeeting))}));tr.append(total);body.append(tr);
@@ -2254,7 +2336,7 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
       totalRow.append(grandTd);body.append(totalRow);
       if(displayMembers.length!==activeMembers.length){const filtered=document.createElement('tr');filtered.className='eco-filtered-total';const title=document.createElement('th');title.colSpan=2;title.textContent=tx('Sous-total des membres affichés','Subtotal of displayed members');filtered.append(title);for(const r of visibleRubrics){const td=document.createElement('td');td.textContent=fmt(displayMembers.reduce((n,m)=>n+exactCellAmount(m.id,r.id,selectedMeeting),0));filtered.append(td);}const total=document.createElement('td');total.textContent=fmt(displayMembers.reduce((n,m)=>n+activeRubrics.reduce((sum,r)=>sum+exactCellAmount(m.id,r.id,selectedMeeting),0),0));filtered.append(total);body.append(filtered);}
       table.append(body);wrap.append(table);
-      const note=document.createElement('p');note.className='truth-notice';note.textContent=tx('Une seule matrice financière canonique est utilisée ici et dans les fiches individuelles. Chaque cellule est la valeur totale de la séance : Remplacer 1 000 par 500 donne 500. La dernière ligne totalise chaque colonne et la dernière colonne totalise chaque membre.','One canonical financial matrix is used here and in individual sheets. Each cell is the total value for the meeting: replacing 1,000 with 500 gives 500. The last row totals every column and the last column totals every member.');
+      const note=document.createElement('p');note.className='truth-notice';note.textContent=tx('Chaque case indique le total de la rubrique pour cette séance. Remplacer 1 000 par 500 donne 500 F CFA. La fiche individuelle reprend le même montant.','Each cell is the category total for this meeting. Replacing 1,000 with 500 leaves 500. The individual sheet shows the same amount.');
       if(showToolbar){
         const toolbar=document.createElement('div');toolbar.className='session-safety-toolbar';
         const label=document.createElement('label');label.textContent=tx('Séance de saisie : ','Entry meeting: ');
@@ -2468,6 +2550,12 @@ window.addEventListener('eco:financial-outbox-confirmed',event=>{
 window.addEventListener('eco:financial-command-rejected',event=>{
   const d=event.detail??{};if(d.actorId!==app.currentActor()||d.groupId!==app.activeGroup())return;
   const key=financialCellKey(d.membershipId,d.rubricId,d.meetingId);financialOptimisticValues.delete(key);
+  const unresolved=app.pendingFinancialCellTargets().find(x=>x.idempotencyKey===d.idempotencyKey&&x.status==='CONFLICT');
+  if(unresolved){
+    financialPendingTargets.set(key,unresolved);
+    markCriticalFinancialConflict({...d,amount:unresolved.targetAmount});
+    return;
+  }
   financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));financialPendingSheetEntries=app.pendingFinancialSheetEntries?.()??[];
   for(const cell of document.querySelectorAll(financialLiveSelector(d))){const input=cell.querySelector('.cell-target-input');if(input&&!input.value){input.value=String(d.targetAmount??d.amount??'');saveFinancialCellDraft(key,input.value);}cell.classList.add('is-failed');const state=cell.querySelector('.cell-save-state');if(state){state.hidden=false;state.textContent=tx('Saisie conservée pour correction · montant refusé par le contrôle métier','Entry retained for correction · amount rejected by business validation');}}
   void refreshFinancialProjectionSilently({...d,remote:true}).catch(()=>{});fail(Error(d.error??'FINANCIAL_ENTRY_REQUIRES_REVIEW'));
@@ -4390,16 +4478,25 @@ document.querySelectorAll('[data-eco-language-control]').forEach(control=>{
 let onlineResumePromise=null,onlineResumeRequested=false;
 let networkRecoveryNeeded=navigator.onLine===false;
 const resumeOnline=({forceConfrontation=false,relayFerry=false}={})=>{
-    if(onlineResumePromise){onlineResumeRequested=true;return onlineResumePromise;}
+    if(onlineResumePromise){
+        onlineResumeRequested=true;
+        if(forceConfrontation&&!document.getElementById('offlineFinancialConfrontation'))return onlineResumePromise.then(()=>resumeOnline({forceConfrontation:true}));
+        return onlineResumePromise;
+    }
     onlineResumeRequested=false;
     const preserved=captureNavState();persistNavState(preserved);
+    const identity=()=>JSON.stringify([app.currentActor?.(),app.currentTenant?.(),app.activeGroup?.()]),origin=identity();
     onlineResumePromise=(async()=>{renderConnectivity();try{
         if(navigator.onLine===false){networkRecoveryNeeded=true;return;}
         if(!(await reviewOfflineFinancialBacklog(forceConfrontation))){networkRecoveryNeeded=true;renderConnectivity();return;}
+        if(origin!==identity())return;
         const pendingBefore=(app.outboxItems?.()??[]).filter(item=>!['CONFIRMED','CANCELLED'].includes(String(item.status??'')));
         const beforeSync=pendingTargetSnapshot(),beforeSheetSync=pendingSheetSnapshot();
         await app.syncOutbox();
+        if(origin!==identity())return;
+        if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('eco:financial-sync-finished'));
         if((app.outboxItems?.()??[]).some(x=>x.lastResult?.deliveryPending))await app.repairFinancialLiveDelivery?.();
+        if(origin!==identity())return;
         rememberTargetsConfirmedBySync(beforeSync);
         financialPendingTargets=new Map((app.pendingFinancialCellTargets?.()??[]).map(x=>[financialCellKey(x.membershipId,x.rubricId,x.meetingId),x]));
         financialPendingSheetEntries=app.pendingFinancialSheetEntries?.()??[];
@@ -4409,7 +4506,13 @@ const resumeOnline=({forceConfrontation=false,relayFerry=false}={})=>{
         // A transport wake-up with zero changes must not reload every table or
         // return the manager to Home; the WebSocket replays authorized deltas.
         if(app.activeGroup()&&changed.length){
-            await loadFinancialProjectionState();
+            // A versioned ACK already carries the authoritative value. Do
+            // not delay the next validation for a full reread of this group.
+            if(changed.some(item=>{
+              const ack=itemsAfter.get(item.idempotencyKey)?.lastResult;
+              return !Number.isSafeInteger(ack?.canonicalAmount)||!Number.isSafeInteger(ack?.cellVersion);
+            }))await loadFinancialProjectionState();
+            if(origin!==identity())return;
             for(const item of changed){
                 const row=itemsAfter.get(item.idempotencyKey);
                 if(row?.status==='CONFLICT'){if(row?.lastResult?.status==='CLOCK_REVIEW')markCriticalFinancialConflict({...item,amount:item.targetAmount??item.amount});continue;}
@@ -4453,8 +4556,8 @@ const resumeOnline=({forceConfrontation=false,relayFerry=false}={})=>{
     }catch(error){networkRecoveryNeeded=true;console.info('Online resume deferred',error);}})().finally(()=>{
       onlineResumePromise=null;
       const again=onlineResumeRequested;onlineResumeRequested=false;
-      if(again&&navigator.onLine!==false&&!offlineConfrontationDeferred&&
-        !app.serverBudgetState?.().blocked&&(app.outboxItems?.()??[]).some(x=>String(x.status??'')==='PENDING'))void resumeOnline();
+      if(again&&navigator.onLine!==false&&
+        !app.serverBudgetState?.().blocked&&(app.outboxItems?.()??[]).some(x=>String(x.status??'')==='PENDING'&&(!offlineConfrontationDeferred||!app.financialReviewPending?.(x.payload?.meetingId,x.payload?.membershipId,x.payload?.rubricId))))void resumeOnline();
     });
     return onlineResumePromise;
 };
@@ -4825,7 +4928,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-campagnes-20270101';
+  const key='eco-system-v15245-comparaison-20270102';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;

@@ -7,6 +7,7 @@ export function openMemberSynthesis({app,selection,changed,publish,memberName,su
     const status=el('p',tx('Copie locale · vérification des dernières saisies en cours…','Local copy · checking the latest entries…'),'eco-summary-status');status.setAttribute('role','status');
     const content=el('div'),controls=el('div',undefined,'eco-work-actions'),confirm=el('button',tx('Valider la synthèse et continuer','Confirm summary and continue'),'primary'),back=el('button',tx('Revenir à la saisie','Return to entry'),'secondary'),retry=el('button',tx('Actualiser la synthèse','Refresh summary'),'secondary');
     confirm.disabled=true;back.dataset.return='1';for(const b of [confirm,back,retry])b.type='button';
+    const postponed=()=>app.financialReviewPending?.(selection.meetingId,selection.membershipId);
     const provenance=el('p',tx('Flux enregistrés pour ce membre et cette séance. Les totaux additionnent les flux affichés ; ils ne sont ni une caisse ni une dette. Les brouillons privés des collègues restent privés.','Recorded flows for this member and meeting. Totals sum displayed flows; they are neither cash nor debt. Colleagues’ private drafts stay private.'),'hint');
     if(publish)for(const all of [false,true]){
       const button=el('button',all?tx('Publier pour tous','Publish for all'):tx('Publier pour ce membre','Publish for this member'),'secondary');
@@ -41,6 +42,10 @@ export function openMemberSynthesis({app,selection,changed,publish,memberName,su
         await waitForEntries(selection.meetingId,selection.membershipId);if(!valid()||at!==revision)return;
         const latest=navigator.onLine===false?local:await summary(selection.meetingId,selection.membershipId,changed,{collective:true});if(!valid()||at!==revision)return;render(latest);
         status.textContent=(latest.local?tx('Copie locale datée sur cet appareil · contrôle en attente de synchronisation','Dated local copy on this device · review awaiting synchronization'):tx('Données confirmées · saisies des gestionnaires réunies','Confirmed data · managers’ entries combined'))+' · '+new Date(latest.generatedAt??Date.now()).toLocaleTimeString();confirm.disabled=false;
+        if(postponed()){
+          status.textContent=tx('Un écart reste à comparer. Vous pouvez passer au membre suivant. Cette synthèse restera ouverte et aucun choix ne sera validé à votre place.','An amount still needs review. You can move on to the next member. This summary stays open and no decision is made for you.');
+          confirm.textContent=tx('Continuer sans trancher cet écart','Continue without deciding');
+        }else confirm.textContent=tx('Valider la synthèse et continuer','Confirm summary and continue');
       }catch(error){if(valid()&&at===revision){status.textContent=tx('Actualisation indisponible. Les saisies sont conservées. Réessayez ou revenez à la feuille.','Refresh unavailable. Entries are preserved. Retry or return to the sheet.');notify(String(error.message));}}
       finally{if(valid()&&at===revision)retry.disabled=false;}
     };
@@ -49,7 +54,9 @@ export function openMemberSynthesis({app,selection,changed,publish,memberName,su
     for(const event of ['eco:financial-data-changed','eco:live-signal'])window.addEventListener(event,onChange);window.addEventListener('eco:context-changed',onScope);
     back.onclick=()=>finish({cancelled:true});retry.onclick=()=>void refresh();dialog.addEventListener('cancel',e=>{e.preventDefault();finish({cancelled:true});});
     confirm.onclick=async()=>{
-      if(!valid()||!data||confirm.disabled)return;committing=true;clearTimeout(timer);revision++;confirm.disabled=true;back.disabled=true;retry.disabled=true;
+      if(!valid()||!data||confirm.disabled)return;
+      if(postponed()){finish({deferred:true});return;}
+      committing=true;clearTimeout(timer);revision++;confirm.disabled=true;back.disabled=true;retry.disabled=true;
       try{const result=await app.closeFinancialPassage(selection.meetingId,selection.membershipId,data.lines.map(x=>({rubricId:x.rubricId,amount:Math.abs(x.current),cellVersion:x.cellVersion})),!data.local);if(!valid())return;notify(result?.queued?tx('Contrôle enregistré sur cet appareil · approbation serveur en attente.','Review saved on this device · server approval pending.'):tx('Synthèse contrôlée. Les réserves existantes restent ouvertes.','Summary reviewed. Existing reserves remain open.'));finish({approved:true});}
       catch(error){if(valid()){status.textContent=tx('La version a changé ou le contrôle a échoué. Actualisez avant de valider. Les contrôles déjà reçus sont conservés.','The version changed or review failed. Refresh before confirming. Previously received reviews are preserved.');notify(String(error.message));retry.disabled=false;back.disabled=false;}}
       finally{committing=false;}

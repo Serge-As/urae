@@ -387,7 +387,7 @@ export class ConnectedApplication {
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(this.isOffline())throw Error('NETWORK_UNAVAILABLE');
     return this.request('/api/v1/groups/'+encodeURIComponent(this.activeGroupId)+'/meetings/'+encodeURIComponent(meetingId)+'/financial-work/pending'+
-      (membershipId?'?membershipId='+encodeURIComponent(membershipId):''));
+      (membershipId?'?membershipId='+encodeURIComponent(membershipId):''),{cache:'no-store'});
   }
   async publishFinancialMember(meetingId:string,membershipId:string,revision:string):Promise<{published:string[];failed:string[]}>{
     if(!this.activeGroupId||!meetingId||!membershipId||!revision)throw Error('PUBLICATION_SCOPE_REQUIRED');
@@ -400,7 +400,7 @@ export class ConnectedApplication {
     const key=JSON.stringify([this.actorId,this.activeGroupId,meetingId,membershipId]),p=this.financialWorkPassages.get(key);if(!p)return{status:'NO_PASSAGE'};
     const commands=this.outbox.list().filter(x=>String((x.payload as any)?.financialWork?.passageId??'')===p.passageId).map(x=>x.id);
     const item=await this.queueLocal('FINANCIAL_WORK_V1',{groupId:this.activeGroupId,meetingId,membershipId,action:'close',passageId:p.passageId,terminalCommandIds:commands,reviewedValues,approvePeers});
-    if(!(await this.canAttemptCriticalWrite())){this.financialWorkPassages.delete(key);return{status:'QUEUED_SYNC',queued:true};}
+    if(!this.canDrainItem(item)||!(await this.canAttemptCriticalWrite())){this.financialWorkPassages.delete(key);return{status:'QUEUED_SYNC',queued:true};}
     try{
       const result=await this.request<any>('/api/v1/outbox/apply',{method:'POST',headers:{'x-active-group-id':this.activeGroupId??''},body:JSON.stringify(item)});
       this.outbox.markConfirmedByKey(this.tenantId,this.actorId,item.idempotencyKey);await this.persistOutbox();this.financialWorkPassages.delete(key);
@@ -1685,7 +1685,7 @@ export class ConnectedApplication {
     return this.outbox.list().filter(item=>{
       const payload=item.payload as Record<string,unknown>,businessStatus=String(item.lastResult?.status??'');
       return item.tenantId===this.tenantId&&item.actorId===this.actorId&&['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)&&
-        String(payload.groupId??'')===this.activeGroupId&&item.status!=='CANCELLED'&&(item.status!=='CONFLICT'||businessStatus==='CLOCK_REVIEW')&&
+        String(payload.groupId??'')===this.activeGroupId&&item.status!=='CANCELLED'&&(item.status!=='CONFLICT'||businessStatus==='CLOCK_REVIEW'||['CELL_VERSION_CONFLICT','CELL_VALUE_CONFLICT','CELL_CLOCK_REVIEW_REQUIRED'].includes(String(item.lastError)))&&
         (item.status!=='CONFIRMED'||businessStatus==='CONSENSUS_REQUIRED');
     }).map(item=>{
       const payload=item.payload as Record<string,unknown>;
@@ -1744,19 +1744,54 @@ export class ConnectedApplication {
     return this.request(`/api/v1/groups/${encodeURIComponent(this.activeGroupId)}/financial-cells/snapshot`,forceLive?{cache:'no-store'}:undefined);
   }
 
+  // A postponed decision is scoped to a cell, never to the entire manager.
+  // Re-check this gate even for a drain which was already in progress.
+  private readonly financialReviewHolds=new Map<string,Set<string>>();
+  private reviewScope(groupId:string,actorId=this.actorId,tenantId=this.tenantId){return JSON.stringify([tenantId,actorId,groupId]);}
+  private reviewKey(row:{meetingId:string;membershipId:string;rubricId:string}){return JSON.stringify([row.meetingId,row.membershipId,row.rubricId]);}
+  private holdForReview(rows:Array<{meetingId:string;membershipId:string;rubricId:string}>){
+    if(!this.activeGroupId)return;
+    const keys=new Set<string>();
+    for(const row of rows){
+      keys.add(this.reviewKey(row));
+      keys.add(JSON.stringify([row.meetingId,row.membershipId]));
+    }
+    this.financialReviewHolds.set(this.reviewScope(this.activeGroupId),keys);
+  }
+  private canDrainItem(item:OutboxItem){
+    const p=item.payload as any,held=this.financialReviewHolds.get(this.reviewScope(p?.groupId,item.actorId,item.tenantId));
+    if(item.actorId!==this.actorId)return false;
+    if((p?.recordedOffline===true||p?.recordedOffline==null&&!!this.activeGroupId)&&['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)&&
+      (p?.groupId!==this.activeGroupId||item.tenantId!==this.tenantId))return false;
+    if(!held?.size)return true;
+    if(item.type==='FINANCIAL_WORK_V1'&&p.action==='close')return !held.has(JSON.stringify([p.meetingId,p.membershipId]));
+    if(p.meetingId&&p.membershipId&&p.rubricId)return !held.has(this.reviewKey(p));
+    return true;
+  }
+  heldReviewsCoverOfflineTargets(){
+    const offline=new Set(this.outbox.list().filter(x=>(x.payload as any)?.recordedOffline!==false||x.status==='CONFLICT').map(x=>x.id));
+    return this.pendingFinancialCellTargets().every(x=>!offline.has(x.outboxId)||this.financialReviewPending(x.meetingId,x.membershipId,x.rubricId));
+  }
+  financialReviewPending(meetingId:string,membershipId:string,rubricId?:string){
+    const held=this.financialReviewHolds.get(this.reviewScope(this.activeGroupId??''));
+    return !!held?.has(JSON.stringify(rubricId?[meetingId,membershipId,rubricId]:[meetingId,membershipId]));
+  }
   async previewOfflineFinancialConfrontation():Promise<{generatedAt:string;watermark:string;rows:Array<{
     outboxId:string;idempotencyKey:string;meetingId:string;membershipId:string;rubricId:string;
     localAmount:number;baselineAmount:number;baselineVersion:number;recordedAt:string;
     canonicalAmount:number;canonicalVersion:number;canonicalUpdatedAt:string;canonicalActorId?:string;
-    serverChangedSinceBaseline:boolean;sameAmount:boolean;
+    serverChangedSinceBaseline:boolean;sameAmount:boolean;requiresReview?:boolean;clockReview?:boolean;
   }>}>{
     const queuedById=new Map(this.outbox.list().map(x=>[x.id,x]));
-    const pending=this.pendingFinancialCellTargets().filter(x=>(x.status==='CONFLICT'&&x.businessStatus==='CLOCK_REVIEW')||(queuedById.get(x.outboxId)?.payload as any)?.recordedOffline!==false);
+    const scope=this.reviewScope(this.activeGroupId??'');
+    const pending=this.pendingFinancialCellTargets().filter(x=>!['CONFIRMED','SYNCING'].includes(x.status)&&(x.status==='CONFLICT'||(queuedById.get(x.outboxId)?.payload as any)?.recordedOffline!==false||this.financialReviewPending(x.meetingId,x.membershipId,x.rubricId)));
+    this.holdForReview(pending);
     if(!pending.length)return{generatedAt:new Date().toISOString(),watermark:'',rows:[]};
     if(!this.activeGroupId)return{generatedAt:new Date().toISOString(),watermark:'',rows:[]};
     let snapshot:{generatedAt:string;watermark:string;cells:any[]};
     try{snapshot=await this.financialCellSnapshot(false,true);}
     catch(error){if(error instanceof Error&&error.message==='NETWORK_UNAVAILABLE')throw Error('CONFRONTATION_SERVER_UNAVAILABLE');throw error;}
+    if(this.reviewScope(this.activeGroupId??'')!==scope)throw Error('CONFRONTATION_DECISION_STALE');
     const byCell=new Map<string,any>();
     for(const row of snapshot.cells??[])byCell.set(JSON.stringify([row.meetingId,row.membershipId,row.rubricId]),row);
     const rows=pending.map(item=>{
@@ -1764,11 +1799,13 @@ export class ConnectedApplication {
       const canonicalAmount=Number(canonical.amount??0),canonicalVersion=Number(canonical.cellVersion??0);
       return{outboxId:item.outboxId,idempotencyKey:item.idempotencyKey,meetingId:item.meetingId,membershipId:item.membershipId,
         rubricId:item.rubricId,localAmount:item.targetAmount,baselineAmount:item.baselineValue,baselineVersion:item.baselineVersion,
-        recordedAt:item.createdAt,canonicalAmount,canonicalVersion,canonicalUpdatedAt:String(canonical.updatedAt??''),
+        recordedAt:item.createdAt,requiresReview:item.status==='CONFLICT',clockReview:item.businessStatus==='CLOCK_REVIEW'||queuedById.get(item.outboxId)?.lastError==='CELL_CLOCK_REVIEW_REQUIRED',
+        canonicalAmount,canonicalVersion,canonicalUpdatedAt:String(canonical.updatedAt??''),
         canonicalActorId:canonical.actorId?String(canonical.actorId):undefined,
         serverChangedSinceBaseline:canonicalVersion>item.baselineVersion||canonicalAmount!==item.baselineValue,
         sameAmount:canonicalAmount===item.targetAmount};
     });
+    this.holdForReview(rows.filter(x=>x.requiresReview||(!x.sameAmount&&x.serverChangedSinceBaseline)));
     return{generatedAt:snapshot.generatedAt,watermark:snapshot.watermark,rows};
   }
 
@@ -1781,7 +1818,7 @@ export class ConnectedApplication {
     for(const row of preview.rows){
       const item=this.outbox.list().find(x=>x.id===row.outboxId),p=item?.payload as any;
       if(this.activeGroupId!==groupId||this.actorId!==actorId||this.tenantId!==tenantId||!item||item.actorId!==this.actorId||item.tenantId!==this.tenantId||p?.groupId!==this.activeGroupId||['CONFIRMED','SYNCING','CANCELLED'].includes(item.status))throw Error('CONFRONTATION_DECISION_STALE');
-      const isClockReview=item.status==='CONFLICT'&&(item.lastResult as any)?.status==='CLOCK_REVIEW';
+      const isClockReview=item.status==='CONFLICT'&&((item.lastResult as any)?.status==='CLOCK_REVIEW'||row.requiresReview);
       if(keep.has(row.outboxId)){
         await this.cancelOutboxItem(row.outboxId);
         resolved.push({...row,retainedAmount:row.canonicalAmount,retainedVersion:row.canonicalVersion});
@@ -1794,10 +1831,11 @@ export class ConnectedApplication {
         if(this.activeGroupId!==groupId||this.actorId!==actorId||this.tenantId!==tenantId)throw Error('CONFRONTATION_DECISION_STALE');
         await this.setFinancialCellTarget({meetingId:row.meetingId,membershipId:row.membershipId,rubricId:row.rubricId,
           targetAmount:row.localAmount,currentAmount:row.canonicalAmount,currentVersion:row.canonicalVersion,
-          reason:'[OFFLINE_CONFRONTATION] Reconfirmation explicite de '+item.idempotencyKey+' · '+row.canonicalAmount+' → '+row.localAmount,deferSync:true,recordedOffline:!this.financialRecordedAnchor().clockAnchorId});
+          reason:'[OFFLINE_CONFRONTATION] Reconfirmation explicite de '+item.idempotencyKey+' · '+row.canonicalAmount+' → '+row.localAmount,deferSync:true,reviewedVersion:row.canonicalVersion,recordedOffline:!this.financialRecordedAnchor().clockAnchorId});
         await this.cancelOutboxItem(row.outboxId);
       }
     }
+    this.holdForReview([]);
     return resolved;
   }
 
@@ -1985,11 +2023,11 @@ export class ConnectedApplication {
     if(snapshot?.cells){for(const cell of snapshot.cells)if(cell.meetingId===input.meetingId&&cell.membershipId===input.membershipId&&cell.rubricId===input.rubricId&&Number(cell.cellVersion)===input.cellVersion&&Math.abs(Number(cell.amount))===input.amount){cell.reviewRequired=input.decision!=='APPROVE';cell.reviewDecision=input.decision;}await this.saveCached(path,snapshot,'SERVER');}
     if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('eco:financial-review-confirmed',{detail:input}));
   }
-  async setFinancialCellTarget(input:{meetingId:string;membershipId:string;rubricId:string;targetAmount:number;currentAmount?:number;currentVersion?:number;reason?:string;deferSync?:boolean;idempotencyKey?:string;recordedOffline?:boolean}):Promise<any>{
+  async setFinancialCellTarget(input:{meetingId:string;membershipId:string;rubricId:string;targetAmount:number;currentAmount?:number;currentVersion?:number;reason?:string;deferSync?:boolean;idempotencyKey?:string;recordedOffline?:boolean;reviewedVersion?:number}):Promise<any>{
     if(!this.activeGroupId)throw Error('ACTIVE_GROUP_REQUIRED');
     if(!Number.isSafeInteger(input.targetAmount)||input.targetAmount<0)throw Error('INVALID_CONTRIBUTION_AMOUNT');
     const current=Number(input.currentAmount??0),currentVersion=Number(input.currentVersion??0),operationKey=input.idempotencyKey?.trim()||('cell-target:'+makeId('op'));
-    const payload={groupId:this.activeGroupId,meetingId:input.meetingId,membershipId:input.membershipId,rubricId:input.rubricId,targetAmount:input.targetAmount,baselineValue:current,baselineVersion:currentVersion,reason:input.reason??'',recordedAtClient:new Date().toISOString(),...(input.recordedOffline!==undefined?{recordedOffline:input.recordedOffline}:{}),...this.financialRecordedAnchor()};
+    const payload={groupId:this.activeGroupId,meetingId:input.meetingId,membershipId:input.membershipId,rubricId:input.rubricId,targetAmount:input.targetAmount,baselineValue:current,baselineVersion:currentVersion,reason:input.reason??'',recordedAtClient:new Date().toISOString(),...(input.reviewedVersion!==undefined?{reviewedVersion:input.reviewedVersion}:{}),...(input.recordedOffline!==undefined?{recordedOffline:input.recordedOffline}:{}),...this.financialRecordedAnchor()};
     // Persist the exact target command before attempting transport. If the HTTP
     // response is lost after commit, the same idempotency key is replayed later.
     const item=await this.queueLocal('FINANCIAL_CELL_CORRECTION_PROPOSAL_V2',payload,operationKey);
@@ -2914,13 +2952,15 @@ export class ConnectedApplication {
     // syncOutbox is itself an explicit, event-driven retry opportunity.
     // Clear only the short transport breaker; quota/D1 protection stays intact.
     this.transportUnavailableUntil=0;
-    const result=await this.outbox.sync(async item=>{try{const groupId=(item.payload as {groupId?:string}).groupId;const r=await this.request<Record<string,unknown>&{accepted:boolean;stored?:boolean}>('/api/v1/outbox/apply',{method:'POST',headers:{'x-active-group-id':groupId??''},body:JSON.stringify(item)});return{ok:r.accepted&&r.stored!==false&&r.status!=='CLOCK_REVIEW',conflict:r.status==='CLOCK_REVIEW',result:r};}catch(e){const message=e instanceof Error?e.message:String(e);return{ok:false,conflict:['IDEMPOTENCY_CONFLICT','FORBIDDEN_SCOPE','CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT','CELL_CLOCK_REVIEW_REQUIRED','SHEET_TARGET_STALE','MEMBER_DEBT_SETTLED','LOAN_PAYMENT_EXCEEDS_TOTAL_DUE','LOAN_INTEREST_PAYMENT_EXCEEDS_DUE','LOAN_EXPLICIT_ALLOCATION_REQUIRED','TONTINE_NOT_PARTICIPATING','TONTINE_ADVANCE_DECLARATION_REQUIRED','COMPLETION_VERSION_CONFLICT','SYNTHESIS_CHANGED_REVIEW_REQUIRED','CELL_REVIEW_STALE','INVALID_SYNTHESIS_REVIEW','FORUM_DRAFT_CHANGED'].includes(message),error:message};}});
-    for(const item of result){if(item.status!=='CONFIRMED'||item.type!=='FINANCIAL_WORK_V1')continue;const ack=(item as any).lastResult?.result,context=ack?.context;if(context){const g=String((item.payload as any).groupId),m=String((item.payload as any).meetingId);await this.saveCached('/api/v1/groups/'+encodeURIComponent(g)+'/meetings/'+encodeURIComponent(m)+'/financial-work/context',{context},'SERVER');}}
+    const syncActor=this.actorId,syncTenant=this.tenantId;
+    const result=await this.outbox.sync(async item=>{try{const groupId=(item.payload as {groupId?:string}).groupId;const r=await this.request<Record<string,unknown>&{accepted:boolean;stored?:boolean}>('/api/v1/outbox/apply',{method:'POST',headers:{'x-active-group-id':groupId??''},body:JSON.stringify(item)});return{ok:r.accepted&&r.stored!==false&&r.status!=='CLOCK_REVIEW',conflict:r.status==='CLOCK_REVIEW',result:r};}catch(e){const message=e instanceof Error?e.message:String(e);return{ok:false,conflict:['IDEMPOTENCY_CONFLICT','FORBIDDEN_SCOPE','CELL_VALUE_CONFLICT','CELL_VERSION_CONFLICT','CELL_CLOCK_REVIEW_REQUIRED','SHEET_TARGET_STALE','MEMBER_DEBT_SETTLED','LOAN_PAYMENT_EXCEEDS_TOTAL_DUE','LOAN_INTEREST_PAYMENT_EXCEEDS_DUE','LOAN_EXPLICIT_ALLOCATION_REQUIRED','TONTINE_NOT_PARTICIPATING','TONTINE_ADVANCE_DECLARATION_REQUIRED','COMPLETION_VERSION_CONFLICT','SYNTHESIS_CHANGED_REVIEW_REQUIRED','CELL_REVIEW_STALE','INVALID_SYNTHESIS_REVIEW','FORUM_DRAFT_CHANGED'].includes(message),error:message};}},item=>this.canDrainItem(item));
+    if(syncActor!==this.actorId||syncTenant!==this.tenantId)return this.outbox.list();
+    for(const item of result){if(item.status!=='CONFIRMED'||statusesBefore.get(item.id)==='CONFIRMED'||item.type!=='FINANCIAL_WORK_V1')continue;const ack=(item as any).lastResult?.result,context=ack?.context;if(context){const g=String((item.payload as any).groupId),m=String((item.payload as any).meetingId);await this.saveCached('/api/v1/groups/'+encodeURIComponent(g)+'/meetings/'+encodeURIComponent(m)+'/financial-work/context',{context},'SERVER');}}
     // Reconcile policy commands with the server-authored revision immediately.
     // Without this, an offline manager can keep seeing changeControl/localActionPending
     // until a later full GET even though the policy was already accepted.
     for(const item of result){
-      if(item.status!=='CONFIRMED'||item.type!=='RUBRIC_POLICIES_V1')continue;
+      if(item.status!=='CONFIRMED'||statusesBefore.get(item.id)==='CONFIRMED'||item.type!=='RUBRIC_POLICIES_V1')continue;
       const last=(item as any).lastResult as any,rubric=last?.rubric as RubricDefinition|undefined;
       const groupId=String((item.payload as any)?.groupId??rubric?.groupId??'');if(!rubric?.id||!groupId)continue;
       const path='/api/v1/groups/'+encodeURIComponent(groupId)+'/rubrics',rows=await this.cached<RubricDefinition[]>(path)??[];

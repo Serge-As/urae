@@ -92,23 +92,23 @@ export class Outbox {
     this.items.set(id,cancelled);return structuredClone(cancelled);
   }
 
-  sync(handler: SyncHandler): Promise<OutboxItem[]> {
+  sync(handler: SyncHandler,eligible:(item:OutboxItem)=>boolean=()=>true): Promise<OutboxItem[]> {
     if(this.syncing)return this.syncing;
-    this.syncing=this.syncPending(handler).finally(()=>{this.syncing=undefined;});
+    this.syncing=this.syncPending(handler,eligible).finally(()=>{this.syncing=undefined;});
     return this.syncing;
   }
 
-  private async syncPending(handler: SyncHandler): Promise<OutboxItem[]> {
+  private async syncPending(handler: SyncHandler,eligible:(item:OutboxItem)=>boolean): Promise<OutboxItem[]> {
     const attempted=new Set<string>();
     // IndexedDB getAll() is ordered by primary key, not business creation time.
     // Always replay the canonical chronological view so dependent operations
     // (cash-in before a later cash-out) survive a cold reload deterministically.
     while(true){
-    const ready=this.list().filter(x => !attempted.has(x.id)&&!this.awaitingDurability.has(x.id)&&(x.status === 'PENDING' || x.status === 'FAILED') && x.attempts < 5);
+    const ready=this.list().filter(x => !attempted.has(x.id)&&!this.awaitingDurability.has(x.id)&&(x.status === 'PENDING' || x.status === 'FAILED') && x.attempts < 5&&eligible(x));
     if(!ready.length)break;
     for (const candidate of ready) {
       const current=this.items.get(candidate.id);
-      if(!current||this.awaitingDurability.has(current.id)||!['PENDING','FAILED'].includes(current.status))continue;
+      if(!current||this.awaitingDurability.has(current.id)||!eligible(current)||!['PENDING','FAILED'].includes(current.status))continue;
       attempted.add(current.id);
       const syncing = { ...current, status: 'SYNCING' as const, attempts: current.attempts + 1, updatedAt: new Date().toISOString() };
       this.items.set(current.id, syncing);

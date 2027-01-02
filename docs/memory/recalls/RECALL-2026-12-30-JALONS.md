@@ -49,3 +49,5 @@ Reprendre sur la branche de livraison après comparaison de la source et de /hea
 Le test commercial doit créer des échéances valides par rapport au jour de son exécution. En cas de refus, vérifier l’heure et la date des données fictives avant de modifier une règle commerciale. La version antérieure publiquement constatée reste 855fe5aa tant que la livraison n’a pas abouti.
 
 Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.
+
+2 janvier. Le report d’un choix bloquait toutes les saisies indépendantes. Conserver les verrous par cellule, la preuve locale, le contrôle de version avant remplacement et les actions de publication visibles dans la feuille active. Rejouer eco-guided-sync et eco-jalons-publication, y compris une nouvelle correction pendant le choix.
