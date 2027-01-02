@@ -5,7 +5,7 @@ export function createFinancialWorkUI({app,tx,notify,isManager=()=>false,memberL
   const modes=new Map(),passages=new Map();let current=null,busy=null;
   const scope=(meetingId)=>JSON.stringify([app.currentActor(),app.activeGroup(),meetingId]);
   const prompt=({title,content,actions,loading})=>new Promise(resolve=>{
-    const previous=document.activeElement,d=node('dialog',undefined,'eco-work-dialog');d.append(node('h2',title));if(content)d.append(content);
+    const previous=document.activeElement,d=node('dialog',undefined,'eco-work-dialog');d.append(node('h2',title));if(content){d.append(content);if(content.classList.contains('eco-publication-preview'))d.classList.add('eco-publication-dialog');}
     const controls=node('div',undefined,'eco-work-actions');for(const action of actions){const b=node('button',action.label,action.primary?'primary':'secondary');b.type='button';if(action.value===false)b.dataset.return='1';b.onclick=()=>{d.close();d.remove();previous?.focus?.();resolve(action.value);};controls.append(b);}d.append(controls);
     d.addEventListener('cancel',()=>{d.remove();resolve(null);},{once:true});document.body.append(d);d.showModal();
     if(loading){for(const b of controls.querySelectorAll('button'))b.disabled=true;void loading(content).then(()=>{for(const b of controls.querySelectorAll('button'))b.disabled=false;}).catch(error=>{content.replaceChildren(node('p',tx('La synthèse ne peut pas encore être chargée. Vos saisies validées sont conservées. Réessayez.','The summary cannot be loaded yet. Your confirmed entries are saved. Please retry.')));for(const b of controls.querySelectorAll('[data-return]'))b.disabled=false;notify(String(error.message));});}
@@ -57,10 +57,15 @@ export function createFinancialWorkUI({app,tx,notify,isManager=()=>false,memberL
         notify(pending()?tx('Saisie encore en synchronisation. Réessayez dès sa confirmation.','Entry still syncing. Retry once confirmed.'):
           tx('Aucune nouvelle donnée à publier pour cette sélection.','No new data to publish for this selection.'));return;
       }
-      const content=node('div'),list=node('ul',undefined,'eco-publish-list');
-      content.append(node('p',meetingTitle(meetingId)),node('p',tx('Chaque membre reçoit uniquement ses propres montants enregistrés. Les réserves restent ouvertes. Aucun autre accord n’est requis.','Each member receives only their own recorded amounts. Reservations stay open. No other approval is required.')));
+      const content=node('div',undefined,'eco-publication-preview'),list=node('ul',undefined,'eco-publish-list');
+      content.append(node('p',meetingTitle(meetingId),'eco-publication-session'));
+      if(!membershipId)content.append(node('p',tx('Chaque membre reçoit uniquement ses propres montants.','Each member receives only their own amounts.')));
       if(pending())content.append(node('strong',tx('Les saisies encore en transit resteront à publier.','Entries in transit will remain unpublished.')));
-      for(const item of items)list.append(node('li',memberName(item.membershipId)+' · '+item.lines+tx(' rubrique(s)',' category item(s)')));
+      for(const item of items){
+        const line=node('li');
+        line.append(node('strong',memberName(item.membershipId)),node('span',item.lines+(item.lines===1?tx(' rubrique',' category'):tx(' rubriques',' categories'))));
+        list.append(line);
+      }
       content.append(list);
       if(membershipId){
         const snapshot=await app.financialPassageSummary(meetingId,membershipId,[],true);
@@ -68,9 +73,12 @@ export function createFinancialWorkUI({app,tx,notify,isManager=()=>false,memberL
         for(const row of snapshot.lines){
           const observed=review?.lines?.find(x=>x.rubricId===row.rubricId);
           if(review&&(!observed||observed.cellVersion!==row.cellVersion||observed.current!==row.current))throw Error('PUBLICATION_CHANGED');
-          content.append(node('div',row.rubricName+' · '+new Intl.NumberFormat('fr-CM').format(row.current)+' F CFA'));
+          const line=node('div',undefined,'eco-publication-value');
+          line.append(node('span',row.rubricName),node('strong',new Intl.NumberFormat('fr-CM').format(row.current)+' F CFA'));
+          content.append(line);
         }
       }
+      content.append(node('p',tx('Vous pouvez publier seul. Les réserves restent ouvertes.','You can publish on your own. Reservations stay open.'),'eco-publication-note'));
       const ok=await prompt({title:membershipId?tx('Publier pour ce membre','Publish for this member'):tx('Publier pour tous les membres','Publish for all members'),content,
         actions:[{label:tx('Confirmer la publication','Confirm publication')+' ('+items.length+')',value:true,primary:true},{label:tx('Annuler','Cancel'),value:false}]});
       if(!ok||!valid())return;
@@ -113,8 +121,8 @@ export function createFinancialWorkUI({app,tx,notify,isManager=()=>false,memberL
     people.append(new Option(tx('Choisir un membre','Choose a member'),''));
     for(const person of memberList())people.append(new Option(person.displayName,person.id));
     people.value=root.dataset.membershipId||focus.get(key)||(current?.meetingId===meetingId?current.membershipId:'')||'';
-    const one=node('button',tx('Publier pour ce membre','Publish for this member'),'secondary');
-    const all=node('button',tx('Publier pour tous','Publish for all'),'primary');
+    const one=node('button',tx('Publier pour ce membre','Publish for this member'),'primary');
+    const all=node('button',tx('Publier pour tous','Publish for all'),'secondary');
     one.type=all.type='button';one.disabled=!people.value;
     people.onchange=()=>{focus.set(key,people.value);one.disabled=!people.value;};
     one.onclick=()=>{if(people.value)void publish(meetingId,people.value,root);};
