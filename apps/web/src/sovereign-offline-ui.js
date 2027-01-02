@@ -174,7 +174,7 @@ export function mountSovereignOfflineUI({app,tx=(fr,en)=>document.documentElemen
       };
     }finally{if(n===serial)reading=false;}
   };
-  const contextChanged=()=>{pass.value='';vaultFile.value='';vaultStatus.textContent='';clearTransfer();localPeer?.close();localPeer=null;};
+  const contextChanged=()=>{pass.value='';vaultFile.value='';resetSource();clearTransfer();localPeer?.close();localPeer=null;};
   window.addEventListener('eco:context-changed',contextChanged);
   pairSelect.addEventListener('change',clearSecrets);
   meetingSelect.addEventListener('change',()=>{stopStream();screen.replaceChildren();currentBundle=null;frames=[];frameInfo.textContent='';membersInfo.textContent='';start.disabled=pause.disabled=fullscreen.disabled=pack.disabled=true;});
@@ -329,25 +329,69 @@ export function mountSovereignOfflineUI({app,tx=(fr,en)=>document.documentElemen
   closeExercise.onclick=()=>void(async()=>{try{const current=(await app.exercises()).find(x=>String(x.data?.completionState)==='CLOSING');if(!current)throw Error('EXERCISE_NOT_CLOSING');await app.closeExercise(current.id);notify('Exercice clôturé. Le plan reste figé et auditable.');await refresh();}catch(e){showError(e);}})();
   rollExercise.onclick=()=>void(async()=>{try{const latest=(await app.exercises()).filter(x=>String(x.data?.completionState)==='CLOSED').sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];if(!latest)throw Error('EXERCISE_NOT_CLOSED');const done=await app.carryForwardExercise(latest.id,nextLabel.value);notify('Nouvel exercice « '+done.next.title+' » ouvert avec les reports validés.');nextLabel.value='';await refresh();}catch(e){showError(e);}})();
 
-  inspectOnly.onclick=async()=>{
-    const current=who(),file=vaultFile.files?.[0];
-    if(!file){vaultStatus.textContent=tx('Sélectionnez une copie Eco Vault.','Choose an Eco Vault copy.');return}
-    inspectOnly.disabled=true;
+  // Some offline file pickers expose a File but reject every local read.
+  // Keep the two sources mutually exclusive. Never infer that an unread file is valid.
+  const rescue=el('div',undefined,'stack'),sealed=el('textarea'),pickAgain=el('button',tx('Revenir au fichier','Use file instead'),'secondary');
+  rescue.hidden=true;sealed.id='ecoVaultSealedText';sealed.rows=3;sealed.spellcheck=false;
+  sealed.autocomplete='off';sealed.setAttribute('autocorrect','off');sealed.setAttribute('autocapitalize','none');
+  sealed.setAttribute('aria-label',tx('Contenu chiffré du fichier Eco Vault','Encrypted contents of the Eco Vault file'));
+  pickAgain.type='button';
+  rescue.append(el('p',tx('Ouvrez la copie .ecovault dans un éditeur local. Sur un appareil privé, collez ici uniquement le texte chiffré commençant par ECOVAULT1. Effacez ensuite votre presse-papiers. Vous pouvez aussi sélectionner de nouveau le fichier quand il sera lisible.','Open your .ecovault copy in a local editor. On a private device, paste only the encrypted text starting with ECOVAULT1. Clear the clipboard afterwards. You can also select the file again once it is readable.'),'hint'),sealed,pickAgain);
+  vault.append(rescue);
+  let readRevision=0;
+  const resetSource=()=>{readRevision++;sealed.value='';rescue.hidden=true;vaultStatus.textContent=''};
+  pickAgain.onclick=()=>{resetSource();vaultFile.focus()};
+  sealed.oninput=()=>{readRevision++;vaultStatus.textContent=''};
+  pass.addEventListener('input',()=>{readRevision++;vaultStatus.textContent=''});
+  vaultFile.onchange=resetSource;
+  const inspectCopy=async restore=>{
+    if(inspectOnly.disabled||vaultRestore.disabled)return;
+    const file=vaultFile.files?.[0],current=who(),tenant=app.currentTenant(),revision=readRevision,fromText=!rescue.hidden;
+    const same=()=>revision===readRevision&&current===who()&&tenant===app.currentTenant()&&file===vaultFile.files?.[0];
+    if(!fromText&&!file){vaultStatus.textContent=tx('Sélectionnez une copie Eco Vault.','Choose an Eco Vault copy.');return}
+    if(fromText&&!sealed.value.trim().startsWith('ECOVAULT1.')){vaultStatus.textContent=tx('Le texte doit commencer par ECOVAULT1. Aucune restauration effectuée.','The text must start with ECOVAULT1. No restore performed.');return}
+    inspectOnly.disabled=vaultRestore.disabled=true;
+    let restoring=false;
     try{
-      const info=await app.inspectEcoVault(pass.value,(await file.text()).trim());
-      if(current!==who()||file!==vaultFile.files?.[0])return;
-      const other=info.groupId!==app.activeGroup()||info.tenantId!==app.currentTenant();
-      vaultStatus.textContent=(other?tx('Autre groupe. ','Different group. '):tx('Groupe actif. ','Current group. '))+
-        new Date(info.exportedAt).toLocaleString()+' · '+info.events+tx(' événements · ',' events · ')+info.snapshots+tx(' copies · ',' records · ')+
-        (info.pending??0)+tx(' en attente. Aucune restauration effectuée.',' pending. No restore performed.');
-    }catch{if(current===who())vaultStatus.textContent=tx('Vérifiez le fichier et sa phrase secrète. Aucune restauration effectuée.','Check the file and passphrase. No restore performed.')}
-    finally{inspectOnly.disabled=false}
+      let encoded;
+      try{encoded=fromText?sealed.value.trim():(await file.text()).trim()}
+      catch{
+        if(!same())return;
+        rescue.hidden=false;
+        vaultStatus.textContent=tx('Le navigateur ne peut pas lire ce fichier. Vérifiez son accès ou utilisez le texte chiffré ci-dessous. Aucune restauration effectuée.','This browser cannot read the file. Check its availability or use the encrypted text below. No restore performed.');
+        return;
+      }
+      if(!same())return;
+      const info=await app.inspectEcoVault(pass.value,encoded);
+      if(!same())return;
+      const other=info.groupId!==app.activeGroup()||info.tenantId!==tenant;
+      if(!restore){
+        vaultStatus.textContent=(other?tx('Autre groupe. ','Different group. '):tx('Groupe actif. ','Current group. '))+
+          new Date(info.exportedAt).toLocaleString()+' · '+info.events+tx(' événements · ',' events · ')+info.snapshots+tx(' copies · ',' records · ')+
+          (info.pending??0)+tx(' en attente. Aucune restauration effectuée.',' pending. No restore performed.');
+        return;
+      }
+      if(fromText&&(other||!window.confirm(tx('Restaurer cette copie chiffrée pour le groupe actif ?','Restore this encrypted copy for the current group?')))){
+        vaultStatus.textContent=tx('Aucune restauration effectuée.','No restore performed.');return;
+      }
+      if(!same())return;
+      restoring=true;
+      vaultStatus.textContent=tx('Copie vérifiée. Restauration en cours…','Backup verified. Restoring…');
+      const done=await app.restoreEcoVault(pass.value,encoded);
+      if(current!==who()||tenant!==app.currentTenant())return;
+      resetSource();pass.value='';
+      vaultStatus.textContent=tx('Restauration terminée','Restore complete')+' · '+done.events+tx(' événements · ',' events · ')+done.outbox+tx(' opérations de synchronisation.',' sync operations.');
+      notify(tx('Eco Vault restauré et contrôlé.','Eco Vault restored and checked.'));await refresh();
+    }catch(e){
+      if(restoring){if(current===who()&&tenant===app.currentTenant())showError(e);return}
+      if(same())vaultStatus.textContent=tx('Vérifiez le fichier et sa phrase secrète. Aucune restauration effectuée.','Check the file and passphrase. No restore performed.');
+    }finally{inspectOnly.disabled=vaultRestore.disabled=false}
   };
-  vaultFile.onchange=()=>{vaultStatus.textContent=''};
+  inspectOnly.onclick=()=>inspectCopy(false);
+  vaultRestore.onclick=()=>inspectCopy(true);
   vaultExport.onclick=async()=>{try{const current=who(),encoded=await app.exportEcoVault(pass.value);if(current!==who())return;const stamp=new Date().toISOString().replace(/[:.]/g,'-');await shareOrDownload('eco-vault-'+(app.activeGroup?.()??'groupe')+'-'+stamp+'.ecovault',encoded,'text/plain','Eco Vault');vaultStatus.textContent='Vault créé. Copiez-le idéalement sur deux autres supports physiques.';}catch(e){showError(e);}};
-  vaultRestore.onclick=async()=>{try{const file=vaultFile.files?.[0];if(!file)throw Error('VAULT_FILE_REQUIRED');const current=who(),encoded=(await file.text()).trim(),info=await app.inspectEcoVault(pass.value,encoded);if(current!==who()||file!==vaultFile.files?.[0])return;vaultStatus.textContent='Vault vérifié : '+info.events+' événements · '+info.snapshots+' snapshots. Restauration…';const done=await app.restoreEcoVault(pass.value,encoded);vaultStatus.textContent='Restauration terminée : '+done.events+' événements · '+done.outbox+' opérations de synchro.';notify('Eco Vault restauré et contrôlé.');await refresh();}catch(e){showError(e);}};
 
-  const suspendOptics=()=>{clearSecrets();stopStream();stopLocalSignal();if(qrScanner){stopCamera();progress.textContent='Caméra arrêtée pendant la mise en arrière-plan. Touchez « Ouvrir la caméra » pour reprendre.';}if(localQrScanner){stopLocalCamera();lrStatus.textContent='Caméra Eco Local arrêtée pendant la mise en arrière-plan. Relancez le scan pour reprendre.';}};
+  const suspendOptics=()=>{if(!rescue.hidden&&sealed.value){sealed.value='';readRevision++;vaultStatus.textContent=''}clearSecrets();stopStream();stopLocalSignal();if(qrScanner){stopCamera();progress.textContent='Caméra arrêtée pendant la mise en arrière-plan. Touchez « Ouvrir la caméra » pour reprendre.';}if(localQrScanner){stopLocalCamera();lrStatus.textContent='Caméra Eco Local arrêtée pendant la mise en arrière-plan. Relancez le scan pour reprendre.';}};
   const onVisibility=()=>{if(document.hidden)suspendOptics();};
   document.addEventListener('visibilitychange',onVisibility);window.addEventListener('pagehide',suspendOptics);window.addEventListener('beforeunload',suspendOptics);
   void refresh();return{refresh,stop:()=>{window.removeEventListener('eco:context-changed',contextChanged);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',suspendOptics);stopStream();stopCamera();stopLocalSignal();stopLocalCamera();localPeer?.close();}};

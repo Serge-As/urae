@@ -55,9 +55,29 @@ test('Express · Tontine Rotative de douze parts sur dix séances',async({page})
     expect(verified.snapshot.groupId).toBe(id);
     await expect(vault.locator('input[type=password]')).toHaveValue('Qualification-local-2026!');
     await vault.locator('input[type=file]').setInputFiles({name:'copie.ecovault',mimeType:'text/plain',buffer:chunk});
+    const fileReadable=await vault.locator('input[type=file]').evaluate(async input=>{
+      try{return (await input.files[0].text()).startsWith('ECOVAULT1.')}catch(e){if(e.name!=='NotReadableError')throw e;return false}
+    });
     await vault.locator('#ecoVaultVerify').click();
+    if(!fileReadable){
+      await expect(vault.locator('[role=status]')).toContainText('ne peut pas lire ce fichier');
+      await expect(vault.locator('#ecoVaultSealedText')).toBeVisible();
+      await vault.locator('#ecoVaultSealedText').fill('incomplet');
+      await vault.locator('#ecoVaultVerify').click();
+      await expect(vault.locator('[role=status]')).toContainText('Le texte doit commencer');
+      await vault.locator('#ecoVaultSealedText').fill(chunk.toString('utf8'));
+      await vault.locator('#ecoVaultVerify').click();
+    }
     await expect(vault.locator('[role=status]')).toContainText('Groupe actif.',{timeout:12000});
     await expect(vault.locator('[role=status]')).toContainText('Aucune restauration effectuée.');
+    if(!fileReadable){
+      await vault.getByRole('button',{name:'Revenir au fichier'}).click();
+      await expect(vault.locator('#ecoVaultSealedText')).toHaveValue('');
+      await page.context().setOffline(false);
+      await vault.locator('#ecoVaultVerify').click();
+      await expect(vault.locator('[role=status]')).toContainText('Groupe actif.',{timeout:12000});
+      await expect(vault.locator('[role=status]')).toContainText('Aucune restauration effectuée.');
+    }
   }finally{await page.context().setOffline(false)}
   expect((await api(page,'/api/v1/groups/'+id+'/ledger','GET',undefined,id)).summary).toEqual(before.summary);
 });
@@ -101,8 +121,38 @@ test('Express · reprise de registre, ouverture, passation consentie',async({pag
   next.once('dialog',e=>e.accept());
   await lab.getByText('Reprendre',{exact:true}).click();
   await expect(lab.locator('#flow-keep0')).toBeChecked();
+  const exportBox=lab.locator('.scenario-export');
+  await exportBox.locator('summary').click();
+  const [saved]=await Promise.all([next.waitForEvent('download'),exportBox.getByText('Télécharger Word').click()]);
+  expect(saved.suggestedFilename()).toMatch(/\.docx$/);
+  const doc=await (await import('node:fs/promises')).readFile(await saved.path());
+  expect(doc.slice(0,2).toString()).toBe('PK');
+  expect(doc.toString()).toContain('word/document.xml');
+  expect(doc.toString()).toContain('Pilote b'+stamp);
+  expect(doc.toString()).not.toContain('Jean Test');
+  expect(doc.toString()).not.toContain('Aimée Test');
+  expect(doc.toString()).toMatch(/3\s?400 F CFA/);
+  expect(doc.toString()).toContain('Dettes finales');
+  const [preview]=await Promise.all([next.waitForEvent('popup'),exportBox.getByText('Aperçu PDF et impression').click()]);
+  try{
+    await expect(preview.locator('h1')).toHaveText('Simulation individuelle');
+    await expect(preview.locator('body')).toContainText('Pilote b'+stamp);
+    await expect(preview.locator('body')).not.toContainText('Aimée Test');
+    await expect(preview.locator('table')).toContainText(/3\s?400 F CFA/);
+    if(browser.browserType().name()==='chromium'){
+      const pdf=await preview.pdf({format:'A4'});
+      expect(pdf.slice(0,5).toString()).toBe('%PDF-');
+    }
+  }finally{await preview.close()}
   await other.setOffline(false);
   await lab.getByText('Propositions',{exact:true}).click();
+  await exportBox.locator('summary').click();
+  const [short]=await Promise.all([next.waitForEvent('download'),exportBox.getByText('Télécharger Word').click()]);
+  const letter=await (await import('node:fs/promises')).readFile(await short.path(),'utf8');
+  expect(letter).toContain('Total proposé');
+  expect(letter).toContain('Pilote b'+stamp);
+  expect(letter).not.toContain('Dettes finales');
+  expect(letter).not.toContain('Aimée Test');
   await lab.locator('#flow-consent').check({timeout:12000});
   await lab.getByText('Programmer mes rappels',{exact:true}).click();
   await lab.getByText('Garder le scénario et les rappels dans Eco').click();

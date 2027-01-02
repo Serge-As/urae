@@ -3,9 +3,9 @@ release: 1.5.2.45-fiscalibre-host
 date: 2027-01-02
 mode: code-only-with-verified-readonly-backup-no-migration
 db_mutation: none; preserve acquired D1 and financial records
-baseline_source: d60f84f62354def84065490ce2c5129b7b0cae41
+baseline_source: 806e1eee453ffc7fa25cd3a446ef86e76ad62e1f
 qualification: complete governed CI, Chromium and WebKit on exact source
-scope: guided financial comparison, independent validation sync and visible publication on both sheets
+scope: meeting register, manager navigation and private simulation documents
 backup_scope: D1_AND_EXACT_SOURCE_ONLY
 real_money_enabled: false
 field_acceptance: NOT_ACCEPTED

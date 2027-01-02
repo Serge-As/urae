@@ -60,7 +60,7 @@ const mountAssistanceRulebookUI=deferredMount(()=>import('./assistance-rulebook-
 import { mountGroupHomeUI } from './group-home-ui.js';
 import { mountSessionsUI } from './sessions-ui.js';
 import { splitFinancialRubrics, planFinancialRubricLayout, connectSheetNavigation, rubricMark, markRubricHeader, addFamilyJump } from './smart-grid-view.js';
-import {individualNav,reviewIndividualDrafts} from './individual-sheet-nav.js';
+import {individualNav,reviewIndividualDrafts,passageStatus,meetingPassages,refreshPassage} from './individual-sheet-nav.js';
 import {reviewFinancialInput} from './accessible-confirm.js';
 import {createCellInspectorUI} from './cell-inspector-ui.js';
 import {mountMobileKeyboardDock} from './mobile-keyboard-dock.js';
@@ -180,8 +180,8 @@ const rememberConfirmedCell=(key,{amount,cellVersion,meetingId,membershipId,rubr
 };
 const forgetConfirmedCell=key=>{ensureFinancialStorageScope();if(financialConfirmedCells.delete(key))persistFinancialConfirmedCells();};
 const persistFinancialCellDrafts=()=>{try{const entries=[...financialCellDrafts.entries()].slice(-120);sessionStorage.setItem(financialScopedStorageKey(FINANCIAL_DRAFT_STORAGE),JSON.stringify(Object.fromEntries(entries)));}catch{}};
-const saveFinancialCellDraft=(key,value)=>{ensureFinancialStorageScope();if(value==='')financialCellDrafts.delete(key);else financialCellDrafts.set(key,String(value));persistFinancialCellDrafts();};
-const clearFinancialCellDraft=key=>{ensureFinancialStorageScope();financialCellDrafts.delete(key);persistFinancialCellDrafts();};
+const saveFinancialCellDraft=(key,value)=>{ensureFinancialStorageScope();const [meetingId,memberId]=JSON.parse(key);refreshPassage(meetingId,memberId);if(value==='')financialCellDrafts.delete(key);else financialCellDrafts.set(key,String(value));persistFinancialCellDrafts();};
+const clearFinancialCellDraft=key=>{ensureFinancialStorageScope();const [meetingId,memberId]=JSON.parse(key);refreshPassage(meetingId,memberId);financialCellDrafts.delete(key);persistFinancialCellDrafts();};
 document.addEventListener('click',event=>{
     const blockedCell=event.target instanceof Element?event.target.closest('.matrix-cell-entry[data-member-review-blocked="1"]'):null;
     if(blockedCell){event.preventDefault();event.stopImmediatePropagation();return;}
@@ -1182,6 +1182,7 @@ const patchFinancialDomCell=({meetingId,membershipId,rubricId,amount,cellVersion
       if(remote)cell.dataset.remoteAppliedAt=String(Date.now());
     }
     for(const table of touched)recalcCanonicalFinancialTable(table);
+    refreshPassage(meetingId,membershipId);
 };
 const focusNextFinancialInput=(holder,wrapState)=>{
     const table=holder?.closest?.('.canonical-financial-matrix');if(!table)return;
@@ -1275,6 +1276,7 @@ const cellHasPendingLocal=detail=>{
   return financialPendingTargets.has(key)||financialPendingSheetEntries.some(x=>x.membershipId===detail.membershipId&&x.rubricId===detail.rubricId&&x.meetingId===detail.meetingId);
 };
 const setCellSyncedState=detail=>{
+  refreshPassage(detail.meetingId,detail.membershipId);
   const selector=financialLiveSelector?.(detail)||'';
   for(const cell of selector?document.querySelectorAll(selector):[]){
     delete cell.dataset.awaitingComparison;
@@ -1909,6 +1911,7 @@ const submitFinancialCellElement=async (validate,stillValid)=>{
       setCellState('FAILED',tx('Échec : ','Failed: ')+code);fail(e);
     }finally{
       localComplete();if(financialLocalSubmissions.get(cellKey)===localSubmission)financialLocalSubmissions.delete(cellKey);
+      refreshPassage(meetingId,membershipId);
       for(const cell of new Set([holder,...document.querySelectorAll(financialLiveSelector({meetingId,membershipId,rubricId}))])){delete cell.dataset.submitting;cell.classList.remove('is-saving');}
       validate.disabled=false;input.disabled=false;validate.textContent=previousIcon;
     }
@@ -2174,7 +2177,7 @@ const addMemberEnvelope=(host,member,meetingId,fromSheet=false)=>{
   if(fromSheet){
     const open=document.createElement('button');open.type='button';open.className='secondary';open.dataset.individualMember=membershipId;
     open.textContent=tx('Fiche','Sheet');open.setAttribute('aria-label',tx('Ouvrir la fiche de ','Open sheet for ')+member.displayName);
-    open.onclick=e=>{e.stopPropagation();if(open.isConnected&&isManager())void moveIndividual(membershipId,true)};
+    open.onclick=e=>{e.stopPropagation();if(open.isConnected&&isManager())void moveIndividual(membershipId,true,meetingId)};
     actions.append(open);
   }
   host.append(actions);
@@ -2349,6 +2352,21 @@ const renderCanonicalFinancialTable=({root,mode='meeting',meetingId='',membershi
         toolbar.append(label,contextLink(meetingLabel(meetings.find(x=>x.id===selectedMeeting)),'meeting',selectedMeeting),other,add);root.append(toolbar);
       }
       const bar=document.createElement('div');bar.className='sheet-financial-position-bar';bar.setAttribute('role','status');bar.hidden=true;
+      if(editable&&meetings.some(m=>m.id===selectedMeeting&&m.status==='open')){
+        const scope=JSON.stringify([app.currentTenant(),app.currentActor(),app.activeGroup(),selectedMeeting]);
+        const allowed=()=>isManager()&&scope===JSON.stringify([app.currentTenant(),app.currentActor(),app.activeGroup(),selectedMeeting])&&
+          meetings.some(m=>m.id===selectedMeeting&&m.status==='open');
+        const incoming=activeRubrics.filter(r=>!['LOAN','OUTFLOW'].includes(financialNatureForRubric(r))&&r.facets?.medium!=='IN_KIND');
+        const status=id=>passageStatus(incoming,rubricId=>{
+          const key=financialCellKey(id,rubricId,selectedMeeting);
+          const queued=exactCellPendingState(id,rubricId,selectedMeeting);
+          return {review:queued.kind==='REVIEW'||financialReviewTargets.has(key),
+            pending:queued.pending||financialLocalSubmissions.has(key),
+            draft:!!financialCellDrafts.get(key)?.trim(),amount:exactCellAmount(id,rubricId,selectedMeeting)};
+        });
+        if(incoming.length)root.append(meetingPassages({meetingId:selectedMeeting,scope,people:activeMembers,status,tx,allowed,
+          openSheet:id=>{if(allowed()&&members.some(m=>m.id===id&&m.status==='active'))void moveIndividual(id,true,selectedMeeting)}}));
+      }
       root.append(presentation,bar,wrap,note);
     connectSheetNavigation(wrap,table,presentation,tx,fitted);
     if(parts===1 && !fitted) addFamilyJump(wrap,table,presentation,tx);
@@ -2457,17 +2475,27 @@ const confirmIndividualEntries=async membershipId=>{
     save:row=>submitFinancialCellElement(holder(row).querySelector('.cell-validate'),()=>valid(row)),notify:toast});
 };
 let reviewingMember=false;
-const moveIndividual=async (target,fromSheet=false)=>{
+const moveIndividual=async (target,fromSheet=false,sourceMeeting=matrixMeetingId)=>{
   const select=document.getElementById('individualSheetMember');
   if(!select||reviewingMember)return;
   const current=select.dataset.current,gid=app.activeGroup(),actor=app.currentActor();
   if(current)select.value=current;
-  if(!current||!isManager()){if(target)select.value=target;renderIndividualSheetMatrix();return;}
+  if(!isManager())return;
+  const showIndividual=()=>{
+    if(!isManager()||gid!==app.activeGroup()||actor!==app.currentActor()||!members.some(m=>m.id===target&&m.status!=='left'))return;
+    if(document.querySelector('#view-sessions.active')){
+      go('operations',{anchor:'twoSheetWorkspace',sheetMode:'individual',matrixMeetingId:sourceMeeting,meetingId:sourceMeeting,membershipId:target,force:true});
+    }else{
+      select.value=target;
+      document.getElementById('individualSheetsViewBtn').click();
+    }
+  };
+  if(!current){if(fromSheet)showIndividual();else renderIndividualSheetMatrix();return;}
   reviewingMember=true;select.disabled=true;
   try{
     await Promise.all([...financialLocalSubmissions.values()].filter(s=>s.membershipId===current).map(s=>s.done));
     if(gid!==app.activeGroup()||actor!==app.currentActor())return;
-    if(fromSheet&&target===current){document.getElementById('individualSheetsViewBtn').click();return;}
+    if(fromSheet&&target===current){showIndividual();return;}
     if(target===null&&[...financialCellDrafts].some(([k,v])=>String(v).trim()&&JSON.parse(k)[1]===current)){
       if(!await confirmIndividualEntries(current)||gid!==app.activeGroup()||actor!==app.currentActor())return;
     }
@@ -2478,7 +2506,7 @@ const moveIndividual=async (target,fromSheet=false)=>{
     if(gid!==app.activeGroup()||actor!==app.currentActor())return;
     if(target==='@sheet'){document.getElementById('meetingSheetViewBtn')?.click();return;}
     if(target&&[...select.options].some(o=>o.value===target))select.value=target;
-    if(fromSheet)document.getElementById('individualSheetsViewBtn').click();else renderIndividualSheetMatrix();
+    if(fromSheet)showIndividual();else renderIndividualSheetMatrix();
   }catch(error){fail(error);}finally{reviewingMember=false;select.disabled=false;}
 };
 document.querySelector('#individualSheetMember')?.addEventListener('change',e=>void moveIndividual(e.target.value));

@@ -1,3 +1,9 @@
+## 2 janvier 2027 · Séances et simulation
+
+Le 2 janvier 2027, la révision 806e1eee453ffc7fa25cd3a446ef86e76ad62e1f a été vérifiée sur le site après la livraison 53314498739. Comparaison guidée, validation des saisies indépendantes et accès à la publication en séance. Les 22 ressources vérifiées concordent avec la compilation. Le numéro affiché reste 1.5.2.45. Argent réel désactivé. FIELD_ACCEPTED=NOT_ACCEPTED.
+
+Le suivi des passages et les documents de simulation ont passé les essais locaux Chromium. Consulter JALONS.md et le commentaire 8253825190 de la discussion 77. Contrôler la révision publique avant la reprise.
+
 ## 30 décembre 2026 — candidate de livraison partielle sur la base publique 47daaff. Lire JALONS.md. Contrôle du solde de clôture, priorité automatique en séance, contrat de tontine et rapprochement individuel, vocabulaire, continuité locale, offres numériques et indicateurs fondateur. Les chantiers restants ne sont pas qualifiés. Aucune migration ni activation de paiement. FIELD_ACCEPTED=NOT_ACCEPTED.
 
 ## Chantier additif 10 lots (3 décembre 2026) — validation locale en cours

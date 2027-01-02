@@ -107,3 +107,11 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 - [x] Comparaison par membre et rubrique, décision révisable, nouvelle vérification si une valeur du groupe change.
 - [x] Le report d’une comparaison laisse passer les saisies indépendantes. Les actions de publication accompagnent le gestionnaire pendant la saisie et affichent le destinataire. Essais locaux avec comptes synthétiques, y compris depuis Séances.
 - [ ] Vérifier les délais sur deux appareils physiques. Vérifier le déploiement de cette révision avant de la déclarer en ligne.
+
+## 34 · 2 janvier 2027
+
+- [x] Révision 806e1eee contrôlée sur le site et 22 ressources comparées au code compilé. Les mesures de délai sur appareils physiques restent ouvertes.
+- [x] Depuis Séances, ouvrir la bonne fiche. Voir les passages sans versement visible, les brouillons et les vérifications en attente. Le rappel peut être masqué par gestionnaire et par séance. Contrôles synthétiques sur Chromium avec deux gestionnaires.
+- [x] Le simulateur distingue le document privé des opérations individuelles et la proposition de versement destinée aux gestionnaires. Word local et aperçu imprimable pour le PDF. Le bouton de transmission aux gestionnaires reste distinct. Aucune écriture comptable ni transmission externe au téléchargement.
+- [ ] Le choix d’un destinataire particulier dans la messagerie, la distribution de pièces jointes hors réseau et les essais sur téléphones physiques restent à qualifier.
+- [x] En cas de fichier Eco Vault illisible, le navigateur propose la vérification locale du texte chiffré. Contrôle du format et de l’intégrité, réinitialisation au changement de contexte. Essai supplémentaire WebKit hors connexion, puis relecture du fichier et comparaison de la caisse sans restauration.

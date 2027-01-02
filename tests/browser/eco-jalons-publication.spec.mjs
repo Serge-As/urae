@@ -203,3 +203,47 @@ test('Séances · un écart reporté ne doit pas retenir la saisie suivante ni s
     expect((await api(page,route+'/ledger','GET',undefined,groupId)).summary.cashBalance).toBe(10200);
   }finally{await secondContext.close();}
 });
+
+test('Séances · les passages suivent les validations et ouvrent la bonne fiche',async({page,browser})=>{
+ test.setTimeout(150000);
+ const {ids,second,secondContext}=await setup(page,browser);
+ try{
+   const {membershipId,groupId,meetingId,rubricId}=ids,route='/api/v1/groups/'+groupId;
+   const next=(await api(page,route+'/members','GET',undefined,groupId)).find(m=>m.id!==membershipId&&m.roles.includes('manager')).id;
+   const others=second.locator('#meetingMatrix .eco-passages');
+   await page.locator('#sessionsNavBtn').click();
+   await page.locator('#sessionsTabs [data-session-tab=sheet]').click();
+   const sheet=page.locator('#sessionsWorkspace [data-canonical-financial-host="1"]');
+   const panel=sheet.locator('.eco-passages'),summary=panel.locator('summary');
+   await expect(summary).toContainText('2 / 2',{timeout:15000});
+   await summary.click();
+   const row=id=>panel.locator('[data-passage-member="'+id+'"]');
+   await expect(row(next)).toContainText('Beta');
+   await panel.getByRole('searchbox').fill('alpha');
+   await expect(row(next)).toHaveCount(0);
+   await panel.getByRole('searchbox').clear();
+   await panel.getByRole('button',{name:'Masquer pour cette séance'}).click();
+   await expect(summary).toContainText('Rappel masqué');
+   await expect(others.locator('summary')).toContainText('2 / 2');
+   await summary.click();await panel.getByRole('button',{name:'Réactiver le rappel'}).click();
+   const entry=sheet.locator('.matrix-cell-entry[data-membership-id="'+membershipId+'"][data-rubric-id="'+rubricId+'"] .cell-target-input');
+   await sheet.getByRole('button',{name:'Choisir le mode'}).click();
+   await page.getByRole('button',{name:'En réunion',exact:true}).click();
+   await entry.fill('3800');
+   await expect(summary).toContainText('1 à vérifier');
+   await entry.clear();
+   await expect(summary).toContainText('2 / 2');
+   await api(second,route+'/meetings/'+meetingId+'/financial-cells','POST',{membershipId,rubricId,targetAmount:3200,reason:'Passage de contrôle'},groupId);
+   await expect(summary).toContainText('1 / 2',{timeout:18000});
+   if(!await summary.evaluate(s=>s.parentElement.open))await summary.click();
+   await expect(row(membershipId)).toHaveCount(0);
+   await page.setViewportSize({width:360,height:740});
+   if(!await summary.evaluate(s=>s.parentElement.open))await summary.click();
+   await expect(row(next)).toBeVisible();
+   expect(await panel.evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThan(3);
+   await row(next).click();
+   await expect(page.locator('#individualSheetMember')).toHaveValue(next,{timeout:12000});
+   await expect(page.locator('#individualSheetMember')).toBeVisible();
+   await expect(page.locator('#individualSheetMatrix .matrix-cell-entry[data-meeting-id="'+meetingId+'"][data-membership-id="'+next+'"]').first()).toBeVisible();
+ }finally{await secondContext.close()}
+});
