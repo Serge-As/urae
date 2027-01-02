@@ -1761,7 +1761,7 @@ export class ConnectedApplication {
   private canDrainItem(item:OutboxItem){
     const p=item.payload as any,held=this.financialReviewHolds.get(this.reviewScope(p?.groupId,item.actorId,item.tenantId));
     if(item.actorId!==this.actorId)return false;
-    if(p?.recordedOffline!==false&&['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)&&
+    if((p?.recordedOffline===true||p?.recordedOffline==null&&!!this.activeGroupId)&&['FINANCIAL_CELL_CORRECTION_PROPOSAL_V1','FINANCIAL_CELL_CORRECTION_PROPOSAL_V2'].includes(item.type)&&
       (p?.groupId!==this.activeGroupId||item.tenantId!==this.tenantId))return false;
     if(!held?.size)return true;
     if(item.type==='FINANCIAL_WORK_V1'&&p.action==='close')return !held.has(JSON.stringify([p.meetingId,p.membershipId]));

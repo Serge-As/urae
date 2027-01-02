@@ -64,3 +64,15 @@ test('A stale server version is recoverable even when the original validation wa
   assert.equal(app.financialReviewPending('meeting','a'),false);
   assert.equal(app.pendingFinancialCellTargets().length,0);
 });
+
+test('An explicitly offline target in another group stays available for comparison in its own group',async()=>{
+  const app=new ConnectedApplication({actorId:'manager',tenantId:'tenant'});
+  app.persistOutbox=async()=>{};app.selectGroup('other');
+  const item=app.outbox.enqueue(target('separate-group'));
+  let sent=0;app.request=async()=>{sent++;return{accepted:true,stored:true};};
+  await app.syncOutbox();
+  assert.equal(sent,0);
+  assert.equal(app.outboxItems()[0].attempts,0);
+  app.selectGroup('group');
+  assert.equal(app.pendingFinancialCellTargets()[0].outboxId,item.id);
+});
