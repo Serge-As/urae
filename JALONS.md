@@ -96,3 +96,7 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 - [x] Ventes sur plusieurs sites, stock et bons nominatifs, prix, marge et bilan. Reprise dans tests/eco-jalons-campagnes.test.mjs et tests/browser/eco-jalons-campagnes.spec.mjs.
 - [x] Réutilisation contrôlée des ressources locales et reprise de l’installation interrompue. Aucune purge des saisies hors connexion.
 - [ ] Mesurer le délai sur deux téléphones et une connexion mobile réelle. La recette terrain et les engagements commerciaux sont distincts des contrôles automatiques. Suite de la liste dans la discussion 77, commentaire 8253825190.
+
+## 32 · 2 janvier 2027
+
+- [x] Essai complémentaire en Tontine Rotative. Passage du mode immédiat à la synthèse, publication par un gestionnaire et maintien de la réserve. Le test commercial utilise une échéance future glissante pour ses deux devis et son achat groupé.

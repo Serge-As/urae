@@ -45,3 +45,5 @@ L’exigibilité du solde relève du règlement intérieur. Exemples de contrôl
 ## 1er janvier 2027 · Publication et reprise
 
 Reprendre sur la branche de livraison après comparaison de la source et de /health. Une feuille conserve la même écriture après publication. Les gestionnaires peuvent publier sans accord, après saisie contrôlée ou plus tard. Tester la révision périmée et la non-diffusion aux tiers avant toute reprise. Pour les sites, vérifier les montants engagés et livrés séparément. Préserver les bons de retrait et les brouillons. Les délais doivent être mesurés à nouveau sur appareils physiques.
+
+Le test commercial doit créer des échéances valides par rapport au jour de son exécution. En cas de refus, vérifier l’heure et la date des données fictives avant de modifier une règle commerciale. La version antérieure publiquement constatée reste 855fe5aa tant que la livraison n’a pas abouti.
