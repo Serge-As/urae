@@ -1830,6 +1830,12 @@ body .eco-publication-dialog{width:min(480px,calc(100vw - 28px));padding:clamp(1
 @media(max-width:680px){
   .eco-work-publication select,.eco-work-publication span{flex-basis:100%}
   body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button{flex:1 1 8rem;align-self:stretch}
-  .eco-publication-dialog .eco-work-actions{gap:.5rem;margin-top:1rem}
+  body.eco-cockpit-shell dialog.eco-publication-dialog .eco-work-actions{
+    display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:.6rem;
+    padding:0;margin:1rem 0 0;overflow:visible
+  }
+  body.eco-cockpit-shell dialog.eco-publication-dialog .eco-work-actions button{
+    width:100%;max-width:100%;margin:0;box-sizing:border-box;overflow-wrap:anywhere
+  }
 }
 @media(max-width:365px){body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button{flex-basis:100%}}

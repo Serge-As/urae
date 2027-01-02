@@ -66,6 +66,14 @@ test('Publication volontaire par un seul gestionnaire, individuelle puis collect
    await bar.getByRole('button',{name:'Publier pour ce membre'}).click();
    await expect(dialog).toContainText('Participant 1');
    await expect(dialog).not.toContainText('Participant 2');
+   const aligned=await dialog.locator('.eco-work-actions').evaluate(host=>{
+     const frame=host.getBoundingClientRect();
+     return Array.from(host.querySelectorAll('button')).every(button=>{
+       const box=button.getBoundingClientRect();
+       return box.left>=frame.left-0.5&&box.right<=frame.right+0.5&&box.height>=44;
+     });
+   });
+   expect(aligned).toBe(true);
    await dialog.getByRole('button',{name:/Confirmer la publication/}).click();
    await expect.poll(()=>amount(target),{timeout:12000}).toBe(2600);
    expect(await amount(other)).toBeUndefined();
