@@ -4956,7 +4956,7 @@ window.addEventListener('offline',()=>{renderConnectivity();const claim=document
 // Only a complete receipt for this release can mark the shell as ready.
 // The separate dataset checks remain necessary for each actor and group.
 function watchOfflineInstallation(){
-  const key='eco-system-v15245-comparaison-20270102';
+  const key='eco-system-v15245-passages-20270102';
   const notes=[...document.querySelectorAll('[data-eco-install-state]')];
   const retry=[...document.querySelectorAll('[data-eco-install-retry]')];
   if(!notes.length)return;

@@ -388,7 +388,7 @@ export function mountSovereignOfflineUI({app,tx=(fr,en)=>document.documentElemen
     }finally{inspectOnly.disabled=vaultRestore.disabled=false}
   };
   inspectOnly.onclick=()=>inspectCopy(false);
-  vaultRestore.onclick=()=>inspectCopy(true);
+  vaultRestore.onclick=async()=>{await inspectCopy(true)};
   vaultExport.onclick=async()=>{try{const current=who(),encoded=await app.exportEcoVault(pass.value);if(current!==who())return;const stamp=new Date().toISOString().replace(/[:.]/g,'-');await shareOrDownload('eco-vault-'+(app.activeGroup?.()??'groupe')+'-'+stamp+'.ecovault',encoded,'text/plain','Eco Vault');vaultStatus.textContent='Vault créé. Copiez-le idéalement sur deux autres supports physiques.';}catch(e){showError(e);}};
 
   const suspendOptics=()=>{if(!rescue.hidden&&sealed.value){sealed.value='';readRevision++;vaultStatus.textContent=''}clearSecrets();stopStream();stopLocalSignal();if(qrScanner){stopCamera();progress.textContent='Caméra arrêtée pendant la mise en arrière-plan. Touchez « Ouvrir la caméra » pour reprendre.';}if(localQrScanner){stopLocalCamera();lrStatus.textContent='Caméra Eco Local arrêtée pendant la mise en arrière-plan. Relancez le scan pour reprendre.';}};
