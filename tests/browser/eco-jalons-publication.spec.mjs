@@ -1,3 +1,4 @@
+import {settleWorkDialog} from './financial-work-mode-helper.mjs';
 import {test,expect} from '@playwright/test';
 import {base,api,setup,cell} from './eight-lots-fixture.mjs';
 
@@ -113,4 +114,92 @@ test('Publication volontaire par un seul gestionnaire, individuelle puis collect
    expect((await get(page,'/ledger')).summary.cashBalance).toBe(8100);
    console.log('ECO_PUBLICATION_OK 2 managers, 2 private recipients, revision, retries, ledger');
  }finally{await Promise.all(contexts.map(c=>c.close()))}
+});
+
+test('Séances · un écart reporté ne doit pas retenir la saisie suivante ni sa publication',async({page,browser})=>{
+  test.setTimeout(160000);
+  await page.setViewportSize({width:1366,height:630});
+  const {ids,second,secondContext}=await setup(page,browser);
+  const {groupId,meetingId,membershipId,rubricId}=ids,route='/api/v1/groups/'+groupId;
+  try{
+    const people=await api(page,route+'/members','GET',undefined,groupId);
+    const next=people.find(x=>x.id!==membershipId&&x.roles.includes('manager')).id;
+    await page.locator('#sessionsNavBtn').click();
+    await page.locator('#sessionsTabs [data-session-tab=sheet]').click();
+    const sheet=page.locator('#sessionsWorkspace [data-canonical-financial-host="1"]');
+    const entry=id=>sheet.locator('.matrix-cell-entry[data-membership-id="'+id+'"][data-rubric-id="'+rubricId+'"]');
+    await expect(entry(membershipId)).toBeVisible({timeout:18000});
+    await sheet.getByRole('button',{name:'Choisir le mode'}).click();
+    await page.getByRole('button',{name:'En réunion',exact:true}).click();
+    const work=route+'/meetings/'+meetingId+'/financial-work';
+    await expect.poll(async()=>(await api(page,work+'/context','GET',undefined,groupId)).context?.distribution).toBe('SYNTHESIS');
+    const submit=async(id,value)=>{
+      const box=entry(id);
+      await box.locator('.cell-target-input').fill(String(value));
+      await box.locator('.cell-validate').click();
+    };
+    const snapshot=async id=>(await api(second,route+'/financial-cells/snapshot','GET',undefined,groupId)).cells.find(x=>x.membershipId===id&&x.rubricId===rubricId)?.amount;
+    await page.context().setOffline(true);
+    await submit(membershipId,1500);
+    await expect(entry(membershipId)).toHaveAttribute('data-save-state','QUEUED_OFFLINE');
+    await expect(sheet.locator('.eco-delivery-dock')).toContainText('Hors ligne');
+    const change=value=>api(second,route+'/meetings/'+meetingId+'/financial-cells','POST',{membershipId,rubricId,targetAmount:value,reason:'Contrôle de séance'},groupId);
+    await change(3200);
+    await page.context().setOffline(false);
+    const review=page.locator('#offlineFinancialConfrontation');
+    await expect(review).toBeVisible({timeout:16000});
+    await expect(review).toContainText('Gestionnaire Alpha');
+    await expect(review).toContainText('Secours convergence');
+    await expect(review).toContainText(/Écart de 1\s*700/);
+    await expect(review.locator('.offline-confrontation-footer .primary')).toBeDisabled();
+    for(const size of [{width:1366,height:630},{width:360,height:740}]){
+      await page.setViewportSize(size);
+      const fit=await review.evaluate(dialog=>{
+        const wrap=dialog.querySelector('.offline-confrontation-wrap');
+        const boxes=[...dialog.querySelectorAll('.eco-compare-option')].map(e=>e.getBoundingClientRect());
+        const [a,b]=boxes;
+        return wrap.scrollWidth<=wrap.clientWidth+1&&a.right<=b.left+1&&a.left>=0&&b.right<=innerWidth+1&&dialog.querySelector('.offline-confrontation-footer').getBoundingClientRect().bottom<=innerHeight+1;
+      });
+      expect(fit).toBe(true);
+      if(process.env.ECO_CAPTURE_COMPARISON)await page.screenshot({path:'../Eco-comparaison-'+size.width+'.png'});
+    }
+    await page.setViewportSize({width:1366,height:630});
+    await review.locator('button[aria-pressed]').last().click();
+    await expect(review.locator('.eco-compare-result')).toContainText(/1\s*500.*remplacera.*3\s*200/);
+    await review.getByRole('button',{name:'Plus tard',exact:true}).click();
+    await expect(review).toHaveCount(0);
+    // Close the earlier passage if the normal review is requested.
+    const nextCell=entry(next);
+    await nextCell.locator('.cell-target-input').focus();
+    const later=page.getByRole('button',{name:'Continuer sans trancher cet écart'});
+    await later.click({timeout:12000});
+    await submit(next,6700);
+    await settleWorkDialog(page);
+    const dock=sheet.locator('.eco-delivery-dock');
+    await expect(cell(second,{...ids,membershipId:next}).locator('.cell-current')).toHaveText(/6\s*700/,{timeout:12000});
+    await expect(dock).toContainText('Fiche à publier',{timeout:12000});
+    await expect(dock).toContainText('Gestionnaire Beta');
+    await expect(dock.getByRole('button',{name:'Publier sa fiche'})).toBeInViewport();
+    if(process.env.ECO_CAPTURE_COMPARISON)await page.screenshot({path:'../Eco-seance-publication.png'});
+    expect(await snapshot(membershipId)).toBe(3200);
+    await dock.getByRole('button',{name:'Publier sa fiche'}).click();
+    const confirmation=page.locator('dialog.eco-publication-dialog');
+    await expect(confirmation).toContainText('Gestionnaire Beta');
+    await expect(confirmation).not.toContainText('Gestionnaire Alpha');
+    await confirmation.getByRole('button',{name:/Confirmer la publication/}).click();
+    await expect.poll(async()=>(await api(page,work+'/pending','GET',undefined,groupId)).items.map(x=>x.membershipId)).toEqual([membershipId]);
+    await dock.getByRole('button',{name:'Comparer',exact:true}).click();
+    await expect(review).toBeVisible({timeout:10000});
+    await review.getByRole('button',{name:'Appliquer cet appareil'}).click();
+    await change(3500);
+    await review.getByRole('button',{name:'Valider et synchroniser'}).click();
+    await expect(review).toContainText(/3\s*500/,{timeout:15000});
+    await expect(review.locator('.offline-confrontation-footer .primary')).toBeDisabled();
+    await review.getByRole('button',{name:'Conserver présent'}).click();
+    await review.getByRole('button',{name:'Valider et synchroniser'}).click();
+    await expect(entry(membershipId).locator('.cell-current')).toHaveText(/3\s*500/,{timeout:10000});
+    expect(await snapshot(membershipId)).toBe(3500);
+    expect(await snapshot(next)).toBe(6700);
+    expect((await api(page,route+'/ledger','GET',undefined,groupId)).summary.cashBalance).toBe(10200);
+  }finally{await secondContext.close();}
 });

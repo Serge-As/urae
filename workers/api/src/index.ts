@@ -91,7 +91,7 @@ const RELEASE_VERSION='1.5.2.45-fiscalibre-host';
 const RELEASE_BUILD_ID='eco-system-1.5.2.45-20261102-fiscalibre-host';
 const RELEASE_SCHEMA_VERSION='d1-additive-20261101-indexes';
 const RELEASE_POLICY_VERSION='live-finance-policy-20261007-event-push-repayment';
-const RELEASE_PWA_CACHE='eco-system-v15245-campagnes-20270101';
+const RELEASE_PWA_CACHE='eco-system-v15245-comparaison-20270102';
 
 const defaultRepo = new InMemoryPlatformRepository();
 const defaultReferralBudgets = new InMemoryReferralBudgetStore();
@@ -462,7 +462,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
   const applyRecordedCellV2=async(input:{
     groupId:string;meetingId:string;membershipId:string;rubricId:string;targetAmount:number;
     baselineValue:number;baselineVersion:number;recordedAtClient:string;
-    clockAnchorId?:string;deviceId:string;deviceSequence:number;commandId:string;reason:string;
+    clockAnchorId?:string;deviceId:string;deviceSequence:number;commandId:string;reason:string;reviewedVersion?:number;
   })=>{
     await requireGroup(input.groupId,true);
     const key=String(input.commandId||''),
@@ -530,6 +530,8 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
       deviceSequence:input.deviceSequence,effectiveRecordedAtMs:normalizedMs,clockQuality:'VERIFIED' as const};
     for(let retry=0;retry<5;retry++){
       const [state,record]=await Promise.all([financialCellState(input.groupId,input.meetingId,input.membershipId,input.rubricId),repo.getWorkspaceRecord(ctx.tenantId,orderId)]);
+      // A decision on an observed pair of amounts cannot authorize a later edit.
+      if(input.reviewedVersion!==undefined&&(state.cellVersion!==input.reviewedVersion||state.current!==input.baselineValue))throw Error('CELL_VERSION_CONFLICT');
       const previous=record&&record.moduleId==='FINANCE.CELL_ORDER_V2'&&
         Number(record.data.cellVersion)===state.cellVersion?record:null;
       if(record&&!previous)return recordReview('CLOCK_REVIEW',state.current,state.cellVersion);
@@ -3836,7 +3838,7 @@ export const createApiHandler = (repo:PlatformRepository = defaultRepo,options:{
           targetAmount:Number(p.targetAmount??0),baselineValue:Number(p.baselineValue??0),
           baselineVersion:Number(p.baselineVersion??0),recordedAtClient:String(p.recordedAtClient??''),
           clockAnchorId:String(p.clockAnchorId??''),deviceId:String(p.deviceId??''),
-          deviceSequence:Number(p.deviceSequence??0),commandId:item.idempotencyKey,
+          deviceSequence:Number(p.deviceSequence??0),commandId:item.idempotencyKey,reviewedVersion:p.reviewedVersion===undefined?undefined:Number(p.reviewedVersion),
           reason:String(p.reason??'')
         });
         if(outcome.status!=='CLOCK_REVIEW')await markApplied(outcome);

@@ -1839,3 +1839,106 @@ body .eco-publication-dialog{width:min(480px,calc(100vw - 28px));padding:clamp(1
   }
 }
 @media(max-width:365px){body.eco-cockpit-shell .eco-work-toolbar .eco-work-publication button{flex-basis:100%}}
+
+/* Keep this decision screen out of the spreadsheet's frozen row/column rules. */
+body #offlineFinancialConfrontation {
+  width:min(960px,96vw);max-width:100vw;height:min(90dvh,800px);max-height:96dvh;
+  margin:auto;padding:0;overflow:hidden;border:1px solid #d4ded8;border-radius:18px;
+  background:#f3f6f4;color:#152f26;line-height:1.4;font-size:14px;box-sizing:border-box;
+}
+#offlineFinancialConfrontation *{box-sizing:border-box;min-width:0}
+#offlineFinancialConfrontation [hidden]{display:none!important}
+#offlineFinancialConfrontation .offline-confrontation-head{display:flex;flex-wrap:nowrap;gap:14px;background:#fff;padding:16px 20px}
+#offlineFinancialConfrontation .offline-confrontation-head h2{font-size:clamp(18px,2vw,23px);line-height:1.18;margin:4px 0 6px;color:#123b2d}
+#offlineFinancialConfrontation .offline-confrontation-head p{font-size:14px;max-width:90ch}
+#offlineFinancialConfrontation .eco-compare-kicker{color:#246249;font-size:12px;font-weight:800;letter-spacing:.035em}
+#offlineFinancialConfrontation button{margin:0;min-height:42px;line-height:1.25;height:auto;white-space:normal;cursor:pointer;font-size:13px;padding:8px 12px;font-weight:700;border-radius:9px}
+#offlineFinancialConfrontation .offline-confrontation-close{width:44px;font-size:23px}
+#offlineFinancialConfrontation .offline-confrontation-wrap{padding:12px 18px 18px;overscroll-behavior:contain;overflow:auto;flex:1 1 auto;min-height:0}
+#offlineFinancialConfrontation .offline-confrontation-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 18px;background:white}
+#offlineFinancialConfrontation .eco-compare-summary{font-weight:700;color:#164734;flex:1 1 155px}
+#offlineFinancialConfrontation .offline-confrontation-footer .primary{background:#13583e;color:white}
+#offlineFinancialConfrontation .offline-confrontation-footer .primary:disabled{cursor:not-allowed;background:#e3e9e6;color:#58685e;opacity:1}
+.eco-compare-guide{padding:0 3px 8px;color:#3b5449}
+.eco-compare-guide summary{font-weight:700;cursor:pointer;color:#17543d;padding:4px 0}
+.eco-compare-guide p{margin:6px 0 0}
+.eco-compare-session{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:2px 0 8px;color:#284a39}
+#offlineFinancialConfrontation .offline-confrontation-toolbar{display:flex;flex-wrap:wrap;gap:6px;background:none;border:none;padding:0;flex:0 1 auto}
+#offlineFinancialConfrontation .offline-confrontation-toolbar button,.eco-compare-session button{font-size:12px;min-height:36px;padding:6px 9px;color:#254739}
+.eco-compare-card{background:#fff;border:1px solid #d4e0d9;border-radius:14px;padding:14px 16px;margin:0 0 12px;overflow-wrap:anywhere}
+.eco-compare-card:focus{outline:2px solid #237459;outline-offset:1px}
+.eco-compare-row-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
+.eco-compare-row-title h3{margin:0;color:#183e2d;font-size:17px}
+.eco-compare-delta{font-size:13px;font-weight:800;background:#fff1d8;color:#85440c;border-radius:100px;padding:4px 10px}
+.eco-compare-reason,.eco-compare-result{font-size:13px;line-height:1.4;margin:5px 0 10px;color:#455c51}
+.eco-compare-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.eco-compare-option{display:grid;grid-template-columns:minmax(0,1fr) minmax(105px,auto);gap:2px 10px;background:#fafbf9;border:1px solid #dbe4de;border-radius:10px;padding:12px;align-items:center}
+.eco-compare-option:has([aria-pressed=true]){border-color:#1a6c4e;box-shadow:inset 0 0 0 1px #1a6c4e;background:#ebf7ee}
+.eco-compare-option span,.eco-compare-option small,.eco-compare-option strong{grid-column:1}
+.eco-compare-option span{color:#264937;font-size:13px;font-weight:700}
+.eco-compare-option strong{font-size:clamp(17px,2vw,22px);font-variant-numeric:tabular-nums;color:#102d24}
+.eco-compare-option small{font-size:12px;color:#4d6259}
+#offlineFinancialConfrontation .eco-compare-option button{grid-column:2;grid-row:1/4;max-width:168px;border:1px solid #6b9984;background:#fff;color:#13472e}
+#offlineFinancialConfrontation .eco-compare-option button[aria-pressed=true]{background:#13583e;color:white;border-color:#13583e}
+.eco-compare-option button[aria-pressed=true]::before{content:"✓ "}
+.eco-compare-result{margin:10px 0 0;font-weight:600;color:#824609}
+.eco-compare-result[data-choice]{color:#13553d}
+@media(max-width:840px){
+  .eco-compare-option{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:10px}
+  #offlineFinancialConfrontation .eco-compare-option button{width:100%;max-width:100%;margin-top:auto;min-height:44px}
+}
+@media(max-width:640px){
+  body #offlineFinancialConfrontation{width:100vw;max-height:100dvh;height:100dvh;border:0;border-radius:0}
+  #offlineFinancialConfrontation .offline-confrontation-head{padding:12px;gap:4px}
+  #offlineFinancialConfrontation .offline-confrontation-head p{font-size:13px}
+  #offlineFinancialConfrontation .offline-confrontation-wrap{padding:10px}
+  #offlineFinancialConfrontation .offline-confrontation-footer{padding:8px 10px max(9px,env(safe-area-inset-bottom));gap:6px}
+  #offlineFinancialConfrontation .offline-confrontation-footer .primary{flex:1 1 50%}
+  #offlineFinancialConfrontation .eco-compare-summary{flex:1 1 64%;font-size:12px}
+  #offlineFinancialConfrontation .offline-confrontation-toolbar{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  #offlineFinancialConfrontation .offline-confrontation-toolbar button{padding:5px;min-height:42px}
+  #offlineFinancialConfrontation .offline-confrontation-toolbar button.link-btn{grid-column:span 2;min-height:32px}
+  .eco-compare-options{gap:6px}
+  .eco-compare-card{padding:10px}
+  .eco-compare-option{padding:8px}
+  .eco-compare-option span{min-height:2.8em}
+  .eco-compare-option small{font-size:11.5px}
+  .eco-compare-option strong{font-size:16px}
+  #offlineFinancialConfrontation .eco-compare-option button{font-size:12.5px;padding:6px}
+}
+@media(max-height:500px){
+  #offlineFinancialConfrontation .offline-confrontation-head p,#offlineFinancialConfrontation .eco-compare-kicker{display:none}
+  #offlineFinancialConfrontation .offline-confrontation-head,#offlineFinancialConfrontation .offline-confrontation-footer{padding:6px 10px}
+}
+
+body.eco-cockpit-shell .eco-delivery-dock{
+  position:sticky;bottom:8px;z-index:34;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin:10px 0 8px auto;max-width:100%;width:fit-content;padding:9px 12px;
+  border:1px solid #95c2ac;border-left:5px solid #19704e;border-radius:14px;
+  background:#f4fcf6;color:#153f2b;box-shadow:0 5px 18px #0e3d2726;
+  box-sizing:border-box;line-height:1.3;isolation:isolate
+}
+body.eco-cockpit-shell .eco-delivery-dock:is([data-state=held],[data-state=sending]){
+  border-color:#d8b274;border-left-color:#b67710;background:#fffaef;color:#663d0c
+}
+.eco-delivery-text{display:grid;gap:2px;min-width:0;flex:1 1 235px;font-size:13px;overflow-wrap:anywhere}
+.eco-delivery-text strong{font-size:14px}
+.eco-delivery-actions{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px}
+body.eco-cockpit-shell .eco-delivery-actions button{border-radius:10px;font-size:13px;padding:8px 12px;min-height:44px;line-height:1.25;min-width:0;white-space:normal;font-weight:700}
+.eco-publication-warning{display:block;border-radius:8px;background:#fff0d6;color:#764407;padding:10px}
+body .financial-alert-bar[hidden]{display:none!important}
+body .canonical-financial-matrix .cell-target-input{scroll-margin-bottom:110px}
+@media(max-width:790px){
+  body.eco-cockpit-shell .eco-delivery-dock{bottom:calc(76px + env(safe-area-inset-bottom));gap:6px;width:100%;padding:7px 9px}
+  .eco-delivery-actions{width:100%;gap:5px}
+  body.eco-cockpit-shell .eco-delivery-actions button{flex:1 1 75px;min-height:44px;font-size:12px;padding:5px 8px}
+  .eco-delivery-text{font-size:12px}
+  body .canonical-financial-matrix .cell-target-input{scroll-margin-bottom:210px}
+}
+@media(max-height:520px){body.eco-cockpit-shell .eco-delivery-dock{position:relative;bottom:auto}}
+
+/* A conflict gets one action in the narrow status rail, not three clipped messages. */
+body.eco-cockpit-shell.eco-canopee .matrix-cell-entry[data-awaiting-comparison] .cell-status-rail :is(.cell-sync-state,.cell-save-state,.cell-proposed-value){display:none!important}
+body.eco-cockpit-shell.eco-canopee .cell-status-rail .eco-cell-compare{flex:0 0 auto;font-size:11px;background:#fff3e1;color:#793615;border:1px solid #d5976a;border-radius:6px;font-weight:750;min-height:22px;height:22px;padding:0 5px;line-height:1}
+body.eco-cockpit-shell.eco-canopee [data-awaiting-comparison] .cell-review-trigger{color:transparent;font-size:0;flex:0 0 24px}
+body.eco-cockpit-shell.eco-canopee [data-awaiting-comparison] .cell-review-trigger::before{content:"ⓘ";font-size:13px;color:#8d332d}

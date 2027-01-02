@@ -101,3 +101,9 @@ Ordre de démarrage du 31 décembre. La préparation est observée à partir de 
 
 - [x] Essai complémentaire en Tontine Rotative. Passage du mode immédiat à la synthèse, publication par un gestionnaire et maintien de la réserve. Le test commercial utilise une échéance future glissante pour ses deux devis et son achat groupé.
 - [x] Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.
+
+## 33 · 2 janvier 2027
+
+- [x] Comparaison par membre et rubrique, décision révisable, nouvelle vérification si une valeur du groupe change.
+- [x] Le report d’une comparaison laisse passer les saisies indépendantes. Les actions de publication accompagnent le gestionnaire pendant la saisie et affichent le destinataire. Essais locaux avec comptes synthétiques, y compris depuis Séances.
+- [ ] Vérifier les délais sur deux appareils physiques. Vérifier le déploiement de cette révision avant de la déclarer en ligne.

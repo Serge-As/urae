@@ -50,3 +50,5 @@ Les lots numériques consomment le stock par site lors des réservations. Le ven
 Les trois échéances du scénario market-orders-lot10 étaient fixées au 1er janvier 2027 à midi. Après cette date le refus métier était correct. L’essai saisit maintenant midi dans sept jours. Aucun changement des règles de devis, d’achat groupé ni des assertions de livraison.
 
 Commandes mobiles de publication. Priorité visuelle à la personne choisie, liste des destinataires, contrôle des montants et zones tactiles de 44 pixels ou plus à 390 pixels de largeur.
+
+2 janvier 2027 · Séances et fiches. Une divergence à revoir ne suspend que la cellule concernée et sa fin de passage. La file durable reste ordonnée. Comparaison nominative et choix réversibles avant validation, relecture des versions, nouvelle validation explicite contre la version observée. Le serveur garde le dernier mot. Publication accessible dans le champ de travail, avec distinction entre sauvegarde locale, confirmation du groupe et diffusion privée. Aucun montant réel modifié lors des essais. Aucune migration. Retour au cache précédent sans purge.
